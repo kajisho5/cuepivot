@@ -1,11 +1,16 @@
 import Testing
+import Foundation
 @testable import CuePivot
 
-@Test @MainActor func demoIsIsolated() {
+@Test @MainActor func demoIsIsolated() throws {
     let model = Monitor()
     for expected in [0, 0, 0, 1, 1, 1, 1, 2] {
         model.advanceDemo()
         #expect(model.trace?.detections == expected)
+    }
+    if let path = ProcessInfo.processInfo.environment["CUEPIVOT_TRACE"] {
+        let trace = try #require(model.trace)
+        try trace.csv.write(to: URL(fileURLWithPath: path), atomically: true, encoding: .utf8)
     }
     #expect(model.trace?.rows.count == 8)
     #expect(model.trace?.source == .demo)
@@ -20,7 +25,6 @@ import Testing
 
 #if os(macOS)
 import SwiftUI
-import Foundation
 
 @Test @MainActor func renderDemo() throws {
     guard let path = ProcessInfo.processInfo.environment["CUEPIVOT_PREVIEW"] else { return }
