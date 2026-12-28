@@ -25,6 +25,8 @@ def send_events(sock, peer, app, done):
     ack, _ = sock.recvfrom(2048)
     assert ack[:6] == bytes.fromhex("800c00010000")
     dump = block(b"_MAC", bytes([100, 0, 0, 0])) + block(b"MRcS", bytes(4))
+    dump += block(b"_pin", b"Simulated ATEM".ljust(40, b"\0") + b"\1")
+    dump += block(b"MPrp", struct.pack(">HBBHH", 1, 1, 0, 4, 0) + b"Near")
     packet(1, dump + block(b"MRPr", bytes(4)) + block(b"InCm"))
     while not done.wait(.01):
         if app.bench.lease:

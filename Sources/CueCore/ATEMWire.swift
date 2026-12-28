@@ -1,5 +1,24 @@
+import Foundation
+
 // Wire format reference: Sofie-Automation/sofie-atem-connection (MIT).
 // See docs/licenses/atem-connection.txt. No switcher control commands.
+public struct ATEMProfile: Equatable, Sendable {
+    public struct Macro: Equatable, Sendable {
+        public let name: String
+        public let used: Bool
+        public let unsupported: Bool
+        public var eligible: Bool { used && !unsupported }
+        public init(name: String, used: Bool, unsupported: Bool) {
+            self.name = name
+            self.used = used
+            self.unsupported = unsupported
+        }
+    }
+    public var product: String?
+    public var macros: [UInt32: Macro] = [:]
+    public init() {}
+}
+
 public struct ATEMWire {
     public static let hello: [UInt8] = [
         0x10, 0x14, 0x53, 0xab, 0, 0, 0, 0, 0, 0x3a, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0
@@ -9,8 +28,10 @@ public struct ATEMWire {
         public let ack: [UInt8]?
         public let capacity: UInt32?
         public let readings: [Reading]
+        public fileprivate(set) var profile: ATEMProfile? = nil
     }
 
+    private var profile = ATEMProfile()
     private var session: UInt16?
     private var last: UInt16?
     private var initialized = false
@@ -43,6 +64,13 @@ public struct ATEMWire {
         if sequence == last { return Update(ack: ack, capacity: nil, readings: []) }
         guard sequence == (last &+ 1) % 32768 else { throw Failure.sequence }
         self.last = sequence
+        func label(_ start: Int, _ count: Int) -> String {
+            let raw = bytes[start..<(start + count)].prefix(while: { $0 != 0 })
+            return String(decoding: raw, as: UTF8.self)
+                .components(separatedBy: .controlCharacters).joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let previous = profile
         var offset = 12
         var updates: [Reading] = []
         var connected: UInt32?
@@ -54,6 +82,21 @@ public struct ATEMWire {
             let tag = String(decoding: bytes[offset+4..<data], as: UTF8.self)
             offset += length
             switch tag {
+            case "_pin":
+                guard length >= 49 else { throw Failure.malformed }
+                profile.product = label(data, 40)
+                continue
+            case "MPrp":
+                guard length >= 16 else { throw Failure.malformed }
+                let slot = UInt32(word(data))
+                let nameLength = Int(word(data + 4))
+                guard nameLength + Int(word(data + 6)) <= length - 16 else { throw Failure.malformed }
+                if slot < 2 {
+                    profile.macros[slot] = .init(name: label(data + 8, nameLength),
+                                                used: bytes[data + 2] != 0,
+                                                unsupported: bytes[data + 3] != 0)
+                }
+                continue
             case "_MAC":
                 guard length >= 9, !initialized, bytes[data] > 0 else { throw Failure.initialization }
                 capacity = UInt32(bytes[data])
@@ -78,6 +121,9 @@ public struct ATEMWire {
                 updates.append(Reading(playback, index: index, loop: loop, recording: recording))
             }
         }
-        return Update(ack: ack, capacity: connected, readings: updates)
+        // Apply a changed assignment before any wait carried in this packet.
+        var update = Update(ack: ack, capacity: connected, readings: updates)
+        if initialized && (connected != nil || previous != profile) { update.profile = profile }
+        return update
     }
 }

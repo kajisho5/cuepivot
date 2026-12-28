@@ -47,7 +47,7 @@ def audit(stream, source, expected):
     for seq, row in enumerate(reader, 1):
         try:
             require(len(row) == len(HEADER), "wrong field count")
-            require(row[0] == source, "wrong source (demo/device/udp)")
+            require(row[0] == source, "wrong source (demo/device/udp/virtual)")
             require(uint(row[2]) == seq, "incomplete trace or sequence gap")
             if capacity is None:
                 capacity = uint(row[1])
@@ -96,7 +96,7 @@ def audit(stream, source, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file")
-    parser.add_argument("--source", choices=("device", "demo", "udp"), default="device")
+    parser.add_argument("--source", choices=("device", "demo", "udp", "virtual"), default="device")
     parser.add_argument("--expect", required=True, help="comma-separated macro numbers, or none")
     args = parser.parse_args()
     try:

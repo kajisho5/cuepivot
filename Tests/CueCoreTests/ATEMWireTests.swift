@@ -46,3 +46,22 @@ private let idle = command("MRPr", [0, 0, 255, 255])
     _ = try wire.receive(welcome)
     #expect(throws: ATEMWire.Failure.initialization) { try wire.receive(packet(1, command("InCm"))) }
 }
+
+@Test func productAndMacroMetadata() throws {
+    var wire = ATEMWire()
+    _ = try wire.receive(welcome)
+    let name = Array("演台".utf8)
+    let macro = command("MPrp", [0,1,1,0,0,6,0,2] + name + [65,66])
+    let model = command("_pin", Array("Test".utf8) + [UInt8](repeating: 0, count: 37))
+    let baseline = try wire.receive(packet(1, initial + idle + model + macro))
+    #expect(baseline.profile == nil)
+    let connected = try wire.receive(packet(2, command("InCm")))
+    #expect(connected.profile?.product == "Test")
+    #expect(connected.profile?.macros[1]?.name == "演台")
+    #expect(connected.profile?.macros[1]?.eligible == true)
+    let changed = try wire.receive(packet(3, command("MPrp", [0,1,1,1,0,0,0,0]) + waiting))
+    #expect(changed.profile?.macros[1]?.eligible == false)
+    #expect(changed.readings.count == 1)
+    let bad = packet(4, command("MPrp", [0,1,1,0,0,1,0,0]))
+    #expect(throws: ATEMWire.Failure.malformed) { try wire.receive(bad) }
+}

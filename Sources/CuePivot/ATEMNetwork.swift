@@ -70,6 +70,9 @@ enum ATEMNetwork {
                 ready = true
                 output.yield(.connected(capacity))
             }
+            if let profile = update.profile {
+                guard case .enqueued = output.yield(.profile(profile)) else { throw Device.Failure.overflow }
+            }
             for reading in update.readings {
                 let us = (now - start) / 1000
                 // Stream notifications are snapshots, not a second SDK read.

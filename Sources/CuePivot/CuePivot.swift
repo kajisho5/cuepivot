@@ -39,7 +39,7 @@ struct WorkspaceView: View {
                 Text("ATEM・Osmo").tag(false)
             }
             .labelsHidden().pickerStyle(.segmented).frame(width: 300)
-            .padding(.top, 14).disabled(!desk.idle || monitor.active)
+            .padding(.top, 14).disabled(!desk.idle || monitor.active || monitor.pocket.busy)
             if rehearsal { RehearsalView(desk: desk) }
             else { ObserverView(monitor: monitor) }
         }
@@ -60,18 +60,47 @@ struct ObserverView: View {
         return ["未登録", "—", "—", "—"]
     }
 
+    private func macroName(_ index: UInt32) -> String {
+        guard let macro = monitor.profile.macros[index] else {
+            return monitor.trace?.source == .udp && monitor.active ? "情報なし" : "—"
+        }
+        if !macro.used { return "空き" }
+        if macro.unsupported { return "未対応操作あり" }
+        return macro.name.isEmpty ? "名称なし" : macro.name
+    }
+
+    @ViewBuilder private var virtualButtons: some View {
+        Text("仮想機材").bold().foregroundStyle(.orange)
+        ForEach(Monitor.indices, id: \.self) { index in
+            Button("マクロ 0\(index + 1)") { monitor.simulate(.waiting, index: index) }
+                .disabled(monitor.index != nil || monitor.pocket.busy)
+        }
+        Button("待機を解除") { monitor.simulate(.idle) }
+            .disabled(monitor.index == nil && monitor.pocket.ready)
+        Spacer()
+        Button("仮想機材を終了") { monitor.stop("仮想機材を終了") }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Text("マクロ割当").font(.title.bold())
                 Spacer()
-                Label(monitor.pocket.lease == nil ? "連動オフ" : "実機連動中", systemImage: "eye")
+                if let product = monitor.profile.product {
+                    Text(product).lineLimit(1).foregroundStyle(.secondary)
+                }
+                if let trace = monitor.trace, monitor.active && !demo {
+                    Text("マクロ枠 \(trace.capacity)").foregroundStyle(.secondary)
+                }
+                Label(monitor.pocket.lease == nil ? "連動オフ" : (monitor.virtual ? "仮想連動中" : "実機連動中"), systemImage: "eye")
                 Divider().frame(height: 15)
-                Text(demo ? "デモ記録" : (Device.usesSDK ? "ATEM SDK" : "ATEM UDP"))
-                    .foregroundStyle(demo ? Color.orange : .secondary)
+                Text(monitor.virtual ? "通信なし" : (demo ? "デモ記録" : (Device.usesSDK ? "ATEM SDK" : "ATEM UDP")))
+                    .foregroundStyle(demo || monitor.virtual ? Color.orange : .secondary)
             }
             HStack {
-                if !demo {
+                if monitor.virtual {
+                    virtualButtons
+                } else if !demo {
                     TextField("ATEM の IPv4 アドレス", text: $monitor.address)
                         .frame(width: 210).disabled(monitor.active)
                     Button("接続") { monitor.connect() }.disabled(!monitor.canConnect || monitor.active)
@@ -80,7 +109,9 @@ struct ObserverView: View {
                 }
                 Spacer()
                 if !monitor.active {
-                    Button("デモを開始") { monitor.advanceDemo() }
+                    Button("仮想機材で試す") { Task { await monitor.startVirtual() } }
+                        .buttonStyle(.borderedProminent).disabled(monitor.pocket.busy)
+                    Button("デモを開始") { monitor.advanceDemo() }.disabled(monitor.pocket.busy)
                 } else if demo {
                     Button(monitor.demoStep == Demo.steps.count ? "デモ完了" : "次の操作  \(monitor.demoStep) / \(Demo.steps.count)") { monitor.advanceDemo() }
                         .disabled(monitor.demoStep == Demo.steps.count)
@@ -90,11 +121,11 @@ struct ObserverView: View {
             .controlSize(.large)
 
             if !demo {
-                CameraBar(pocket: monitor.pocket, observing: monitor.active)
+                CameraBar(pocket: monitor.pocket, observing: monitor.active).id(monitor.virtual)
             }
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    ForEach(["ATEM 番号", "画角名（仮）", "パン", "チルト", "ズーム", "状態"], id: \.self) {
+                    ForEach(["ATEM 番号", demo ? "画角名（仮）" : "マクロ名", "パン", "チルト", "ズーム", "状態"], id: \.self) {
                         Text($0).frame(maxWidth: .infinity, alignment: .leading).padding(14)
                     }
                 }.foregroundStyle(.secondary)
@@ -104,9 +135,11 @@ struct ObserverView: View {
                         ["演台の寄り", "+14.0°", "−3.0°", "2.0×"]) : cameraRow(i)
                     let number = Reading(.waiting, index: i).number ?? 0
                     HStack(spacing: 0) {
-                        let fields = [String(format: "%02llu", number)] + values + [selected ? "観測中" : "—"]
+                        let row = demo ? values : [macroName(i)] + Array(values.dropFirst())
+                        let state = selected ? "観測中" : (demo ? "—" : values[0])
+                        let fields = [String(format: "%02llu", number)] + row + [state]
                         ForEach(fields.indices, id: \.self) { j in
-                            Text(fields[j]).frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                            Text(fields[j]).lineLimit(1).help(fields[j]).frame(maxWidth: .infinity, alignment: .leading).padding(14)
                         }
                     }
                     .font(.title3.monospacedDigit())
@@ -139,8 +172,10 @@ struct ObserverView: View {
                     Text(monitor.detail).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Button(monitor.pocket.lease == nil ? "観測を終了" : "移動・観測を停止", systemImage: "stop.fill") { monitor.stop() }
-                    .buttonStyle(.borderedProminent).tint(.red).controlSize(.large).disabled(!monitor.active)
+                Button(monitor.virtual ? "仮想移動を停止" : (monitor.pocket.lease == nil ? "観測を終了" : "移動・観測を停止"), systemImage: "stop.fill") {
+                    if monitor.virtual { monitor.pocket.stop() } else { monitor.stop() }
+                }
+                    .buttonStyle(.borderedProminent).tint(.red).controlSize(.large).disabled(!monitor.active || (monitor.virtual && monitor.pocket.lease == nil))
             }
         }
         .padding(26)

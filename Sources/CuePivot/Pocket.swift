@@ -14,7 +14,7 @@ struct PocketStatus: Decodable, Sendable {
     let ok: Bool?
 }
 
-struct CameraChoice: Decodable, Sendable {
+struct CameraChoice: Decodable, Sendable, Equatable {
     let label, path, body: String
 }
 
@@ -33,7 +33,20 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-struct PocketAPI: Sendable {
+protocol CameraTransport: Sendable {
+    func snapshot() async throws -> PocketStatus
+    func menu() async throws -> CameraControls
+    func apply(_ choice: CameraChoice, session: String) async throws -> Bool
+    func send(_ action: String, session: String, lease: String, number: Int) async throws -> PocketStatus
+}
+
+extension CameraTransport {
+    func send(_ action: String, session: String, lease: String) async throws -> PocketStatus {
+        try await send(action, session: session, lease: lease, number: 0)
+    }
+}
+
+struct PocketAPI: CameraTransport {
     static let home = URL(string: "http://127.0.0.1:8091/")!
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -60,7 +73,15 @@ struct PocketAPI: Sendable {
         return try JSONDecoder().decode(T.self, from: bytes)
     }
 
-    func send(_ action: String, session: String, lease: String, number: Int = 0) async throws -> PocketStatus {
+    func snapshot() async throws -> PocketStatus { try await request("cue") }
+    func menu() async throws -> CameraControls { try await request("cue/controls") }
+    func apply(_ choice: CameraChoice, session: String) async throws -> Bool {
+        struct Result: Decodable { let ok: Bool }
+        let result: Result = try await request("api/" + choice.path, body: Data(choice.body.utf8), session: session)
+        return result.ok
+    }
+
+    func send(_ action: String, session: String, lease: String, number: Int) async throws -> PocketStatus {
         let data = try JSONSerialization.data(withJSONObject: [
             "action": action, "session": session, "lease": lease, "number": number
         ])
@@ -77,15 +98,23 @@ final class Pocket {
     private(set) var lease: String?
     private(set) var triggered = false
     private(set) var ready = false
-    private let api: PocketAPI
+    private let api: any CameraTransport
+    private(set) var eligible: Set<Int> = [1, 2]
+    var simulated: Bool { api is VirtualCamera }
+
+    func setEligible(_ numbers: Set<Int>) {
+        if numbers != eligible && lease != nil { stop() }
+        eligible = numbers
+    }
     @ObservationIgnored private var pulse: Task<Void, Never>?
     @ObservationIgnored private var epoch = 0
 
-    init(api: PocketAPI = PocketAPI()) { self.api = api }
+    init(api: any CameraTransport = PocketAPI()) { self.api = api }
 
     var canArm: Bool {
         guard let status else { return false }
-        return !busy && ready && status.enabled && !status.slots.isEmpty && lease == nil && !status.armed
+        return !busy && ready && status.enabled && status.position != nil
+            && eligible.contains(where: { status.slots[String($0)] != nil }) && lease == nil && !status.armed
     }
 
     func refresh() async {
@@ -93,8 +122,8 @@ final class Pocket {
         busy = true
         defer { busy = false }
         do {
-            let snapshot: PocketStatus = try await api.request("cue")
-            let settings: CameraControls = try await api.request("cue/controls")
+            let snapshot: PocketStatus = try await api.snapshot()
+            let settings: CameraControls = try await api.menu()
             guard settings.session == snapshot.session else { throw URLError(.cancelled) }
             controls = settings
             status = snapshot
@@ -113,20 +142,20 @@ final class Pocket {
     }
 
     func change(_ option: CameraChoice) async {
-        struct Result: Decodable { let ok: Bool }
-        guard let session = controls?.session, !busy, lease == nil else { return }
+        guard let session = controls?.session, status?.session == session, !busy, lease == nil,
+              controls?.groups.values.contains(where: { $0.contains(option) }) == true else { return }
         busy = true
         note = "カメラに問い合わせ中"
         do {
-            let result: Result = try await api.request("api/" + option.path,
-                                                       body: Data(option.body.utf8), session: session)
-            guard result.ok else { throw URLError(.badServerResponse) }
-            try await Task.sleep(for: .milliseconds(450))
+            guard try await api.apply(option, session: session) else { throw URLError(.badServerResponse) }
+            if !simulated { try await Task.sleep(for: .milliseconds(450)) }
             busy = false
             await refresh()
             if session == status?.session { note = "応答を受信しました。「状態」で取得値を確認してください。" }
         } catch {
             busy = false
+            controls = nil
+            status = nil
             note = "設定結果は未確認です。再取得してください。"
         }
     }
@@ -137,6 +166,12 @@ final class Pocket {
         defer { busy = false }
         do {
             let result = try await api.send("capture", session: session, lease: "", number: number)
+            guard result.session == session else {
+                controls = nil
+                status = nil
+                note = "接続先が変わりました。再取得してください。"
+                return
+            }
             status = result
             note = result.ok == true ? result.note : "登録できません。最新の角度・倍率が必要です。"
         } catch { note = "登録結果は未確認です。" }
@@ -152,7 +187,7 @@ final class Pocket {
             let reply = try await api.send("arm", session: session, lease: id)
             guard lease == id else { return }
             busy = false
-            guard reply.ok == true, ready else { stop(); return }
+            guard reply.session == session, reply.ok == true, reply.armed, ready else { stop(); return }
             status = reply
             note = "連動中。次の待機を 1 回だけ受け付けます。"
             pulse = Task { [weak self, api] in
@@ -161,6 +196,13 @@ final class Pocket {
                         try await Task.sleep(for: .milliseconds(180))
                         let reply = try await api.send("pulse", session: session, lease: id)
                         guard let self, self.lease == id else { return }
+                        guard reply.session == session else {
+                            self.end()
+                            self.status = nil
+                            self.controls = nil
+                            self.note = "接続変更・停止未確認。再取得してください。"
+                            return
+                        }
                         self.status = reply
                         self.note = reply.note
                         if !reply.armed || reply.ok != true {
@@ -183,14 +225,14 @@ final class Pocket {
         switch verdict {
         case .detected:
             guard !triggered, let number = reading.number,
-                  snapshot.slots[String(number)] != nil else { stop(); return }
+                  eligible.contains(Int(number)), snapshot.slots[String(number)] != nil else { stop(); return }
             triggered = true
             Task { [weak self, api] in
                 guard self?.lease == id else { return }
                 do {
                     let reply = try await api.send("recall", session: snapshot.session, lease: id, number: Int(number))
                     guard self?.lease == id else { return }
-                    if reply.ok != true { self?.stop(); return }
+                    if reply.session != snapshot.session || reply.ok != true { self?.stop(); return }
                     self?.status = reply
                     self?.note = reply.note
                 } catch { if self?.lease == id { self?.stop() } }
@@ -215,10 +257,12 @@ final class Pocket {
         guard let session = status?.session, let id = lease else { return }
         end()
         let generation = epoch
-        note = "連動解除・停止未確認。実機を確認してください。"
+        note = simulated ? "仮想連動を解除しました。" : "連動解除・停止未確認。実機を確認してください。"
         Task { [weak self, api] in
             let reply = try? await api.send("stop", session: session, lease: id)
-            if self?.epoch == generation, self?.lease == nil { self?.status = reply }
+            if self?.epoch == generation, self?.lease == nil, self?.status?.session == session {
+                self?.status = reply?.session == session ? reply : nil
+            }
         }
     }
 }

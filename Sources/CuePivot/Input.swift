@@ -13,6 +13,7 @@ struct Sample: Sendable {
 
 enum Input: Sendable {
     case connected(UInt32)
+    case profile(ATEMProfile)
     case sample(Sample)
 }
 

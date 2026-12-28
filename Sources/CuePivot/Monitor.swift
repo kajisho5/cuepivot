@@ -4,10 +4,15 @@ import Observation
 
 @MainActor @Observable
 final class Monitor {
-    let pocket: Pocket
+    private(set) var pocket: Pocket
+    private let api: PocketAPI
+    private(set) var profile = ATEMProfile()
+    private var virtualStart: ContinuousClock.Instant?
+    var virtual: Bool { pocket.simulated }
     private let port: UInt16
 
     init(api: PocketAPI = PocketAPI(), port: UInt16 = 9910) {
+        self.api = api
         pocket = Pocket(api: api)
         self.port = port
     }
@@ -37,6 +42,7 @@ final class Monitor {
     func connect() {
         guard canConnect, !active else { return }
         start()
+        pocket.setEligible(Device.usesSDK ? [1, 2] : [])
         status = "接続中"
         detail = "ATEM の応答を待っています。"
         let id = generation
@@ -49,6 +55,8 @@ final class Monitor {
                     switch input {
                     case .connected(let count):
                         trace = Trace(source: Device.usesSDK ? .device : .udp, capacity: count, allowed: Set(Self.indices))
+                    case .profile(let newProfile):
+                        updateProfile(newProfile)
                     case .sample(let sample):
                         consume(sample)
                     }
@@ -61,6 +69,38 @@ final class Monitor {
                 detail = "接続先とマクロ状態を確認し、手動で再接続してください。"
             }
         }
+    }
+
+    func updateProfile(_ newProfile: ATEMProfile) {
+        if profile != newProfile, pocket.lease != nil { pocket.stop() }
+        profile = newProfile
+        let valid = Self.indices.filter { index in
+            index < (trace?.capacity ?? 0) && profile.macros[index]?.eligible == true
+        }
+        pocket.setEligible(Set(valid.map { Int($0 + 1) }))
+    }
+
+    func startVirtual() async {
+        guard !active, !pocket.busy else { return }
+        start()
+        virtualStart = .now
+        pocket = Pocket(api: VirtualCamera())
+        trace = Trace(source: .virtual, capacity: 2, allowed: Set(Self.indices))
+        var sample = ATEMProfile()
+        sample.product = "仮想 ATEM"
+        sample.macros[0] = .init(name: "会場全景", used: true, unsupported: false)
+        sample.macros[1] = .init(name: "演台の寄り", used: true, unsupported: false)
+        updateProfile(sample)
+        simulate(.idle)
+        await pocket.refresh()
+    }
+
+    func simulate(_ playback: Playback, index: UInt32? = nil) {
+        guard virtual, active, let virtualStart, trace?.source == .virtual else { return }
+        let elapsed = virtualStart.duration(to: .now).components
+        let time = UInt64(elapsed.seconds * 1_000_000 + elapsed.attoseconds / 1_000_000_000_000)
+        let reading = Reading(playback, index: index)
+        consume(Sample(first: reading, second: reading, readUS: time, notifiedUS: time, signals: 1))
     }
 
     func advanceDemo() {
@@ -76,6 +116,7 @@ final class Monitor {
     private func start() {
         generation += 1
         trace = nil
+        profile = ATEMProfile()
         previous = nil
         previousVerdict = nil
         warning = false
@@ -87,6 +128,11 @@ final class Monitor {
     func stop(_ reason: String = "観測終了") {
         generation += 1
         pocket.stop()
+        if virtual {
+            virtualStart = nil
+            pocket = Pocket(api: api)
+        }
+        profile = ATEMProfile()
         task?.cancel()
         task = nil
         active = false
@@ -114,7 +160,7 @@ final class Monitor {
         index = verdict == .unstable ? nil : reading.index
         let number = reading.number.map { String(format: "%02llu", $0) } ?? "—"
         let prefix = "マクロ " + number
-        let demo = trace?.source == .demo
+        let demo = trace?.source == .demo || virtual
         warning = false
         switch verdict {
         case .ready:
