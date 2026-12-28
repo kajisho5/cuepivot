@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
@@ -15,11 +15,7 @@ jobs:
       - run: CUEPIVOT_PREVIEW="$RUNNER_TEMP/demo.png" CUEPIVOT_TRACE="$RUNNER_TEMP/demo.csv" swift test
       - run: python3 scripts/test_audit_trace.py
       - run: python3 scripts/audit_trace.py "$RUNNER_TEMP/demo.csv" --source demo --expect 02,01
-      - uses: actions/upload-artifact@v7
-        with:
-          name: synthetic-trace
-          path: ${{ runner.temp }}/demo.csv
-          if-no-files-found: error
+      - run: cmp "$RUNNER_TEMP/demo.csv" Tests/Fixtures/demo.csv
       - uses: actions/upload-artifact@v7
         with:
           name: mac-preview
@@ -29,8 +25,6 @@ jobs:
           if-no-files-found: error
       - run: scripts/build-mac.sh
   windows-trace:
-    needs: check
     uses: kajisho5/runway/.github/workflows/windows-check.yml@60caa294ec281800bdf5c22aa93cdf89c1f3b04b
     with:
-      artifact: synthetic-trace
-      command: 'python scripts\test_audit_trace.py && python scripts\audit_trace.py demo.csv --source demo --expect 02,01'
+      command: 'python scripts\test_audit_trace.py && python scripts\audit_trace.py Tests\Fixtures\demo.csv --source demo --expect 02,01'

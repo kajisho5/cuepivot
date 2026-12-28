@@ -33,17 +33,17 @@ struct WorkspaceView: View {
     @Binding var rehearsal: Bool
 
     var body: some View {
-            VStack(spacing: 0) {
-                Picker("モード", selection: $rehearsal) {
-                    Text("リハーサル").tag(true)
-                    Text("ATEM 観測").tag(false)
-                }
-                .labelsHidden().pickerStyle(.segmented).frame(width: 300)
-                .padding(.top, 14).disabled(!desk.idle || monitor.active)
-                if rehearsal { RehearsalView(desk: desk) }
-                else { ObserverView(monitor: monitor) }
+        VStack(spacing: 0) {
+            Picker("モード", selection: $rehearsal) {
+                Text("リハーサル").tag(true)
+                Text("ATEM 観測").tag(false)
             }
-                .background(Color(red: 0.09, green: 0.11, blue: 0.15))
+            .labelsHidden().pickerStyle(.segmented).frame(width: 300)
+            .padding(.top, 14).disabled(!desk.idle || monitor.active)
+            if rehearsal { RehearsalView(desk: desk) }
+            else { ObserverView(monitor: monitor) }
+        }
+        .background(Color(red: 0.09, green: 0.11, blue: 0.15))
     }
 }
 
