@@ -24,6 +24,14 @@ jobs:
             ${{ runner.temp }}/desk-*.png
           if-no-files-found: error
       - run: scripts/build-mac.sh
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Exercise the Swift monitor against a simulated ATEM and Osmo
+        run: |
+          export CUEPIVOT_OSMO_HOME="$RUNNER_TEMP/osmo"
+          PYTHON=python3 scripts/osmo.sh setup
+          scripts/osmo.sh test
   windows-trace:
     uses: kajisho5/runway/.github/workflows/windows-check.yml@60caa294ec281800bdf5c22aa93cdf89c1f3b04b
     with:

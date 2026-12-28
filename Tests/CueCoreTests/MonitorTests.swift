@@ -70,3 +70,28 @@ import SwiftUI
     try data.write(to: url)
 }
 #endif
+
+@Test @MainActor func pairedLoopback() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let udp = env["CUE_TEST_UDP"].flatMap(UInt16.init),
+          let http = env["CUE_TEST_HTTP"].flatMap(UInt16.init) else { return }
+    let api = PocketAPI(root: URL(string: "http://127.0.0.1:\(http)/")!)
+    let model = Monitor(api: api, port: udp)
+    model.address = "127.0.0.1"
+    model.connect()
+    defer { model.stop() }
+    let camera = model.pocket
+    await camera.refresh()
+    let manual = try #require(camera.controls?.groups["露出"]?.first(where: { $0.label == "manual" }))
+    await camera.change(manual)
+    await camera.capture(2)
+    #expect(camera.status?.slots["2"] != nil)
+    for _ in 0..<40 where !camera.canArm { try await Task.sleep(for: .milliseconds(25)) }
+    try #require(camera.canArm)
+    await camera.arm()
+    for _ in 0..<80 where camera.lease != nil { try await Task.sleep(for: .milliseconds(25)) }
+    #expect(model.trace?.source == .udp)
+    #expect(model.trace?.detections == 1)
+    #expect(camera.note == "目標値を観測・構図を確認")
+    #expect(camera.lease == nil)
+}

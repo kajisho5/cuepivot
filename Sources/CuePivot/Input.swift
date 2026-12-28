@@ -21,8 +21,8 @@ enum Device {
 
     enum Failure: Error { case connection, interrupted, overflow }
 
-    static func events(address: String) -> AsyncThrowingStream<Input, Error> {
-        guard usesSDK else { return ATEMNetwork.events(address: address) }
+    static func events(address: String, port: UInt16) -> AsyncThrowingStream<Input, Error> {
+        guard usesSDK else { return ATEMNetwork.events(address: address, port: port) }
         return AsyncThrowingStream(bufferingPolicy: .bufferingOldest(256)) { stream in
             let worker = Task.detached {
                 var capacity: UInt32 = 0

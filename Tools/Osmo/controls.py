@@ -10,8 +10,13 @@ def controls(app):
     options = exposure_options(app)
     _, reported = app.state.capabilities()
     groups = {}
+    candidates = {"撮影モード": "base", "ISO": "iso", "シャッター速度": "shutter",
+                  "ホワイトバランス": "wb", "動画形式": "video_format", "スロー": "video_format",
+                  "写真形式": "photo_size", "カラー": "color_mode"}
 
     def item(group, label, path, **body):
+        if group in candidates and not reported.get("camcap_" + candidates[group]):
+            group += "（参考）"
         groups.setdefault(group, []).append(dict(label=str(label), path=path, body=json.dumps(body)))
 
     def choice(name, key, title, field, endpoint):
@@ -19,7 +24,7 @@ def controls(app):
             item(name, option[title], endpoint + str(option[field]))
 
     if state["connected"] and state["fresh"] and app.pocket_model() == 0x22:
-        for code in options["capture_modes"] or []:
+        for code in options["capture_modes"] if options["capture_modes"] is not None else options["mode_names"]:
             item("撮影モード", options["mode_names"].get(code, code), f"mode/{code}")
         for mode in options["modes"]:
             item("露出", mode, "exposure/" + mode)
@@ -65,8 +70,12 @@ def controls(app):
     # No BLE address, home network, local paths or camera name in the native panel.
     keys = ["connected", "fresh", "link", "stage", "capture_mode", "capture_mode_name",
             "record", "battery", "storage", "stores", "exposure", "settings", "image",
-            "lapse", "pocket", "video_age", "playback", "media_mode", "topics", "multiview"]
+            "lapse", "pocket", "video_age", "playback", "media_mode", "topics", "multiview",
+            "media_state", "downloads_active", "recovery"]
     info = {k: state.get(k) for k in keys}
+    known = app.registry.get(app.target) if app.target else None
+    if known:
+        info["接続設定"] = "共有 Wi-Fi" if known.get("network") else "カメラ Wi-Fi"
     info["reported_capabilities"] = sorted(reported)
     def lines(v):
         if isinstance(v, dict):

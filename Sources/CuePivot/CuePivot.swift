@@ -50,10 +50,18 @@ struct WorkspaceView: View {
 struct ObserverView: View {
     @Bindable var monitor: Monitor
     @State private var saveFailed = false
-    private var demo: Bool { monitor.trace?.source == .demo }
+    private var demo: Bool { monitor.active && monitor.trace?.source == .demo }
+
+    private func cameraRow(_ index: UInt32) -> [String] {
+        if let slot = monitor.pocket.status?.slots[String(index + 1)] {
+            let fields = slot.split(separator: " ").map(String.init)
+            if fields.count == 3 { return ["登録済み"] + fields }
+        }
+        return ["未登録", "—", "—", "—"]
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Text("マクロ割当").font(.title.bold())
                 Spacer()
@@ -63,7 +71,7 @@ struct ObserverView: View {
                     .foregroundStyle(demo ? Color.orange : .secondary)
             }
             HStack {
-                if !demo || !monitor.active {
+                if !demo {
                     TextField("ATEM の IPv4 アドレス", text: $monitor.address)
                         .frame(width: 210).disabled(monitor.active)
                     Button("接続") { monitor.connect() }.disabled(!monitor.canConnect || monitor.active)
@@ -81,7 +89,7 @@ struct ObserverView: View {
             }
             .controlSize(.large)
 
-            if !demo || !monitor.active {
+            if !demo {
                 CameraBar(pocket: monitor.pocket, observing: monitor.active)
             }
             VStack(spacing: 0) {
@@ -93,7 +101,7 @@ struct ObserverView: View {
                 ForEach(Monitor.indices, id: \.self) { i in
                     let selected = monitor.index == i
                     let values = demo ? (i == 0 ? ["会場全景", "0.0°", "0.0°", "1.0×"] :
-                        ["演台の寄り", "+14.0°", "−3.0°", "2.0×"]) : ["未登録", "—", "—", "—"]
+                        ["演台の寄り", "+14.0°", "−3.0°", "2.0×"]) : cameraRow(i)
                     let number = Reading(.waiting, index: i).number ?? 0
                     HStack(spacing: 0) {
                         let fields = [String(format: "%02llu", number)] + values + [selected ? "観測中" : "—"]
@@ -122,7 +130,7 @@ struct ObserverView: View {
                 ForEach(monitor.history.indices, id: \.self) { i in
                     Text(monitor.history[i]).monospacedDigit().foregroundStyle(i == 0 ? Color.primary : .secondary)
                 }
-            }.frame(minHeight: 104, alignment: .top)
+            }.frame(minHeight: 90, alignment: .top)
             Spacer(minLength: 0)
             Divider()
             HStack {

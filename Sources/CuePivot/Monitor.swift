@@ -4,12 +4,18 @@ import Observation
 
 @MainActor @Observable
 final class Monitor {
-    let pocket = Pocket()
+    let pocket: Pocket
+    private let port: UInt16
+
+    init(api: PocketAPI = PocketAPI(), port: UInt16 = 9910) {
+        pocket = Pocket(api: api)
+        self.port = port
+    }
     var address = ""
     private(set) var trace: Trace?
     private(set) var active = false
     private(set) var status = "未接続"
-    private(set) var detail = "観測のみ。カメラと映像は操作しません。"
+    private(set) var detail = "通常は観測のみです。実機連動は試験用の 1 回に限ります。"
     private(set) var index: UInt32?
     private(set) var history: [String] = []
     private(set) var demoStep = 0
@@ -38,7 +44,7 @@ final class Monitor {
         task = Task {
             guard generation == id, !Task.isCancelled else { return }
             do {
-                for try await input in Device.events(address: host) {
+                for try await input in Device.events(address: host, port: port) {
                     guard generation == id, !Task.isCancelled else { return }
                     switch input {
                     case .connected(let count):

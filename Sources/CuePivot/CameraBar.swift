@@ -35,6 +35,7 @@ struct CameraBar: View {
                         }
                     }
                     Divider()
+                    Link("詳細ステータスを表示", destination: PocketAPI.home.appendingPathComponent("api/status"))
                     Link("全トピックを表示", destination: PocketAPI.home.appendingPathComponent("api/topics"))
                     Link("設定候補を表示", destination: PocketAPI.home.appendingPathComponent("api/exposure/options"))
                 }.fixedSize()
@@ -57,14 +58,11 @@ struct CameraBar: View {
                         .disabled(!observing || !pocket.canArm)
                 }
             }
-            Text(pocket.note).lineLimit(2).foregroundStyle(pocket.lease == nil ? Color.secondary : .orange)
-            if let snapshot = pocket.status {
-                HStack(spacing: 22) {
-                    ForEach(["1", "2"], id: \.self) { n in
-                        Text("0\(n)　\(snapshot.slots[n] ?? "未登録")")
-                    }
-                    if let value = snapshot.position { Text("取得値　\(value)") }
-                }.monospacedDigit().font(.caption)
+            HStack {
+                if let route = pocket.controls?.info["接続設定"]?.first {
+                    Text("設定 · " + route).font(.caption).foregroundStyle(.secondary)
+                }
+                Text(pocket.note).lineLimit(2).foregroundStyle(pocket.lease == nil ? Color.secondary : .orange)
             }
         }
         .padding(12).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))

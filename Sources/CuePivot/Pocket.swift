@@ -50,7 +50,7 @@ struct PocketAPI: Sendable {
                                          session: String = "") async throws -> T {
         var request = URLRequest(url: root.appendingPathComponent(path))
         request.httpMethod = body == nil ? "GET" : "POST"
-        request.timeoutInterval = path == "cue" ? 0.7 : 6
+        request.timeoutInterval = path == "cue" ? 2 : 6
         request.setValue("1", forHTTPHeaderField: "X-CuePivot")
         request.setValue(session, forHTTPHeaderField: "X-Cue-Session")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

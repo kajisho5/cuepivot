@@ -115,6 +115,16 @@ class BridgeTests(unittest.TestCase):
         self.assertIn("目標値を観測", self.bench.note)
         self.assertEqual(len(self.link.moves), 2)
 
+    def test_connection_setting_and_fallbacks(self):
+        self.assertEqual(controls(self.app)["info"]["接続設定"], ["カメラ Wi-Fi"])
+        self.app.registry.get = lambda _: {"model_id": 34, "network": "PRIVATE_NETWORK"}
+        self.app.state.capabilities = lambda: (0, {})
+        panel = controls(self.app)
+        self.assertEqual(panel["info"]["接続設定"], ["共有 Wi-Fi"])
+        self.assertNotIn("PRIVATE_NETWORK", json.dumps(panel))
+        self.assertIn("ISO（参考）", panel["groups"])
+        self.assertIn("撮影モード（参考）", panel["groups"])
+
     def test_options_and_loopback(self):
         panel = controls(self.app)
         self.assertIn("ISO", panel["groups"])
