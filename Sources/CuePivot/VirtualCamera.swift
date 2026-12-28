@@ -46,7 +46,16 @@ actor VirtualCamera: CameraTransport {
         for (key, options) in Self.choices {
             if key == "ISO", values["露出"] != "マニュアル" { continue }
             let suffix = key == "ズーム" ? "×" : (["パン", "チルト"].contains(key) ? "°" : "")
-            groups[key] = options.map { CameraChoice(label: $0 + suffix, path: key, body: $0) }
+            groups[key] = options.map { option in
+                let selected: Bool
+                switch key {
+                case "パン": selected = Double(option) == current.pan
+                case "チルト": selected = Double(option) == current.tilt
+                case "ズーム": selected = Double(option) == current.zoom
+                default: selected = option == values[key]
+                }
+                return CameraChoice(label: option + suffix, path: key, body: option, selected: selected)
+            }
         }
         return CameraControls(groups: groups, info: info, source: "virtual", session: session)
     }

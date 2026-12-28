@@ -43,6 +43,7 @@ class Bench:
         self.angles = self.lens = None
         self.angle_time = self.lens_time = 0
         self.lease = None
+        self.retired = set()
         self.deadline = 0
         self.moving = None
         self.note = "連動オフ"
@@ -59,6 +60,9 @@ class Bench:
             self.sync()
             if self.link is not link or not link:
                 return
+            # A late report must not hide a gap that elapsed before the watchdog ran.
+            if self.lease and self.clock() - self.angle_time > .30:
+                self.cancel()
             data = message.payload
             if message.command == (4, 5):
                 self.angles = None
@@ -76,22 +80,41 @@ class Bench:
                     self.lens = lens if len(raw) >= 16 and cam.ZOOM_UNIT <= lens <= 12 * cam.ZOOM_UNIT else None
                     self.lens_time = self.clock()
 
-    def frame(self):
+    def unavailable(self):
         app = self.app
-        if not (self.link and app.link == "on" and app.pocket_model() == 0x22
-                and self.link.ready.is_set() and not self.link.stopped.is_set()
-                and self.angles and self.lens and self.clock() - self.angle_time <= .30):
-            return None
+        if not (self.link and app.link == "on" and self.link.ready.is_set() and not self.link.stopped.is_set()):
+            return "カメラ未接続"
+        if app.pocket_model() != 0x22:
+            return "画角登録は Pocket 4P 専用です。"
         status = app.state.snapshot()
-        if (not status["connected"] or not status["fresh"] or status["playback"]
-                or status["media_mode"] or status["capture_mode"] != cam.MODE_VIDEO
-                or (status["image"] or {}).get("color") in (None, 0x41)):
+        if not status["connected"] or not status["fresh"]:
+            return "本体の状態更新を待っています。"
+        if status["playback"] or status["media_mode"] or status["capture_mode"] != cam.MODE_VIDEO:
+            return "再生を終了し、通常動画モードにしてください。"
+        color = (status["image"] or {}).get("color")
+        if color is None:
+            return "カラーモードを確認できません。"
+        if color == 0x41:
+            return "D-Log2 では画角登録と連動を使えません。"
+        if not self.angles or self.clock() - self.angle_time > .30:
+            return "姿勢報告がありません。Follow 設定を確認してください。"
+        if not self.lens or self.clock() - self.lens_time > 5:
+            return "新しい倍率報告を待っています。"
+        return None
+
+    def frame(self):
+        if self.unavailable():
             return None
         return Frame(*self.angles, self.lens)
 
+    def retire(self):
+        if self.lease:
+            self.retired.add(self.lease)
+        self.lease = None
+
     def cancel(self):
         with self.lock:
-            self.lease = None
+            self.retire()
             if self.moving:
                 self.moving = None
                 self.note = "停止未確認"
@@ -123,20 +146,23 @@ class Bench:
             # Never infer arrival from command acceptance or the pre-move lens cache.
             target = self.moving
             if (self.lens_time <= self.started or self.angle_time <= self.started
+                    or now - self.lens_time > .5 or abs(current.pitch - target.pitch) > 2
                     or abs(current.lens - target.lens) > 3 or abs(current.yaw - target.yaw) > 2
                     or abs(current.tilt - target.tilt) > 2):
                 self.stable = None
             elif self.stable is None:
                 self.stable = self.angle_time
             elif self.angle_time - self.stable >= .4:
-                self.moving = self.lease = None
+                self.moving = None
+                self.retire()
                 self.note = "目標値を観測・構図を確認"
 
     def status(self):
         with self.lock:
             self.check()
-            current = self.frame()
-            return dict(session=self.session, enabled=self.enabled, armed=self.lease is not None,
+            reason = self.unavailable()
+            current = None if reason else Frame(*self.angles, self.lens)
+            return dict(reason=reason, session=self.session, enabled=self.enabled, armed=self.lease is not None,
                         moving=self.moving is not None, note=self.note,
                         position=current.display() if current else None,
                         slots={str(n): frame.display() for n, frame in self.slots.items()})
@@ -148,13 +174,20 @@ class Bench:
             if body.get("session") != self.session:
                 return False
             if action == "stop":
+                token = body.get("lease")
+                if not isinstance(token, str) or not token or len(token) > 64:
+                    return False
+                # A stop can overtake its arm on separate HTTP connections.
+                self.retired.add(token)
+                if token != self.lease:
+                    return False
                 self.cancel()
                 return True
             current = self.frame()
             n = body.get("number")
             if current is None:
                 return False
-            if action in ("capture", "arm") and (self.commands.locked() or self.clock() - self.lens_time > 5):
+            if action in ("capture", "arm") and self.commands.locked():
                 return False
             if action == "capture" and n in (1, 2) and not self.lease:
                 self.slots[n] = current
@@ -163,6 +196,8 @@ class Bench:
             if not self.enabled or not isinstance(body.get("lease"), str) or not body["lease"]:
                 return False
             now = self.clock()
+            if len(body["lease"]) > 64 or body["lease"] in self.retired:
+                return False
             if action == "arm" and not self.lease and self.slots:
                 self.lease = body["lease"]
                 self.deadline = now + .8
@@ -186,6 +221,10 @@ class Bench:
             self.note = "移動中"
             try:
                 self.link.send(4, 0x14, target.command(), ADDR_GIMBAL, 0)
+                if (self.app.datalink is not self.link or self.app.target != self.target
+                        or self.link.stopped.is_set() or self.clock() >= self.deadline):
+                    self.cancel()
+                    return False
                 self.link.send(2, 0xB8, cam.zoom_payload(target.lens / cam.ZOOM_UNIT))
             except OSError:
                 self.cancel()

@@ -7,10 +7,22 @@ import time
 
 import osmo_client
 from camlink import datalink
-from client import server
+from client import app as client_app, server
 import advanced
 from controls import controls, model_id
 from motion import Bench
+
+
+class SessionRegistry(client_app.CameraRegistry):
+    """Keep the pinned client's normal pairing flow without opening cameras.json."""
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.cameras = []
+        self.networks = {}
+
+    def _save(self):
+        # The upstream mutators already updated the in-memory tables.
+        pass
 
 
 class LocalServer(server._Server):
@@ -131,6 +143,7 @@ def main():
             if not args.bench:
                 super()._resend()
 
+    client_app.CameraRegistry = SessionRegistry
     osmo_client.App = Client
     osmo_client.start_server = start_server
     datalink.Datalink = Link

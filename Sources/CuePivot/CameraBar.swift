@@ -7,6 +7,16 @@ struct CameraBar: View {
     @State private var confirm = false
     private var locked: Bool { pocket.busy || pocket.lease != nil }
 
+    private var armHint: String {
+        guard let status = pocket.status else { return "接続後に「取得」を押してください。" }
+        if !status.enabled { return "実機連動の試験用に起動してください。" }
+        if let reason = status.reason { return reason }
+        if !observing || !pocket.ready { return "ATEM の接続とアイドルを確認してください。" }
+        if pocket.eligible.isEmpty { return "使用可能と確認できたマクロがありません。" }
+        if !pocket.canArm { return "使用可能なマクロと同じ番号に画角を登録してください。" }
+        return "次の新しいユーザー待機を 1 回だけ受け付けます。"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -19,7 +29,7 @@ struct CameraBar: View {
                             Menu(title) {
                                 let choices = data.groups[title] ?? []
                                 ForEach(choices.indices, id: \.self) { row in
-                                    Button(choices[row].label) { Task { await pocket.change(choices[row]) } }
+                                    Button((choices[row].selected == true ? "✓ " : "") + choices[row].label) { Task { await pocket.change(choices[row]) } }
                                 }
                             }
                         }
@@ -62,7 +72,7 @@ struct CameraBar: View {
                         .disabled(!pocket.canArm).buttonStyle(.borderedProminent)
                 } else {
                     Button("1 回連動…") { confirm = true }
-                        .disabled(!observing || !pocket.canArm)
+                        .disabled(!observing || !pocket.canArm).help(armHint)
                 }
             }
             HStack {
@@ -75,15 +85,27 @@ struct CameraBar: View {
                         return key == "ISO" ? "ISO " + value : value
                     }.joined(separator: " · ")).font(.caption)
                 }
+                if !pocket.signal.isEmpty && pocket.signal != pocket.note {
+                    Text(pocket.signal).font(.caption).monospacedDigit().lineLimit(1)
+                }
                 Text(pocket.note).lineLimit(2).foregroundStyle(pocket.lease == nil ? Color.secondary : .orange)
             }
         }
         .padding(12).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .task {
+            guard !pocket.simulated else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { break }
+                await pocket.checkConnection()
+            }
+        }
         .confirmationDialog("次の専用マクロで実機を動かします", isPresented: $confirm, titleVisibility: .visible) {
             Button("本番出力外・固定・追尾オフを確認して有効化") { Task { await pocket.arm() } }
             Button("キャンセル", role: .cancel) {}
         } message: {
-            Text("非公式の試験機能です。4P と ATEM の接続先、可動範囲、登録値を確認し、実機で停止できる状態にしてください。映像は切り替えません。")
+            let numbers = pocket.eligible.sorted().filter { pocket.status?.slots[String($0)] != nil }
+            Text("対象マクロ " + numbers.map { "0" + String($0) }.joined(separator: "・") +
+                 "。4P と ATEM の接続先、マクロ名、可動範囲、登録値を確認し、実機で停止できる状態にしてください。映像は切り替えません。")
         }
     }
 

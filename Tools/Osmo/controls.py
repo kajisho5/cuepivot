@@ -12,6 +12,34 @@ def model_id(app):
     return model if model in MODELS and model not in UNSUPPORTED_MODELS else None
 
 
+def matches(state, path, body):
+    """Compare against the observed value, never the response code of a write."""
+    settings = state.get("settings") or {}
+    action, _, arg = path.partition("/")
+    if action in ("mode", "exposure", "iso", "shutter", "ev"):
+        actual = {"mode": state.get("capture_mode"), "exposure": settings.get("mode"),
+                  "iso": settings.get("iso_code"), "shutter": settings.get("shutter_raw"),
+                  "ev": (state.get("exposure") or {}).get("ev")}[action]
+        return actual is not None and str(actual) == arg
+    if action == "wb":
+        return (settings.get("wb") == body["mode"] and
+                (body["mode"] == "auto" or settings.get("wb_kelvin") == body["kelvin"]))
+    if action == "video-format":
+        return settings.get("resolution_code") == body["res"] and settings.get("fps_code") == body["fps"]
+    if action == "photo-format":
+        return settings.get("photo_size_code") == body["size"] and settings.get("photo_ratio_code") == body["ratio"]
+    if action == "image":
+        source = settings if body["name"] in ("fov", "eis") else (state.get("image") or {})
+        return source.get(body["name"]) == body["value"]
+    if action == "lapse":
+        return all((state.get("lapse") or {}).get(key) == value for key, value in body.items())
+    if action == "zoom":
+        return (state.get("pocket") or {}).get("zoom") == body["factor"]
+    if action == "record":
+        return (state.get("record") or {}).get("state") == ("recording" if arg == "start" else "idle")
+    return None
+
+
 def controls(app):
     state = app.status()
     options = exposure_options(app)
@@ -24,7 +52,8 @@ def controls(app):
     def item(group, label, path, **body):
         if group in candidates and not reported.get("camcap_" + candidates[group]):
             group += "（参考）"
-        groups.setdefault(group, []).append(dict(label=str(label), path=path, body=json.dumps(body)))
+        groups.setdefault(group, []).append(dict(label=str(label), path=path, body=json.dumps(body),
+                                                 selected=matches(state, path, body)))
 
     def choice(name, key, title, field, endpoint):
         for option in options[key]:

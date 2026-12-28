@@ -102,6 +102,21 @@ import SwiftUI
     #expect(model.trace?.detections == 1)
     #expect(camera.note == "目標値を観測・構図を確認")
     #expect(camera.lease == nil)
+    await camera.capture(1)
+    for _ in 0..<40 where !camera.canArm { try await Task.sleep(for: .milliseconds(25)) }
+    try #require(camera.canArm)
+    await camera.arm()
+    for _ in 0..<80 where camera.lease != nil { try await Task.sleep(for: .milliseconds(25)) }
+    #expect(model.profile.macros[1]?.unsupported == true)
+    #expect(camera.lease == nil)
+    #expect(camera.eligible.isEmpty)
+    #expect(model.trace?.detections == 2)
+    for _ in 0..<30 where camera.controls != nil {
+        try await Task.sleep(for: .milliseconds(25))
+        await camera.checkConnection()
+    }
+    #expect(camera.status == nil)
+    #expect(camera.controls == nil)
 }
 
 @Test @MainActor func virtualSettingsAndIsolation() async throws {
@@ -117,6 +132,8 @@ import SwiftUI
     let iso = try #require(camera.controls?.groups["ISO"]?.last)
     await camera.change(iso)
     #expect(camera.controls?.info["ISO"] == ["1600"])
+    #expect(camera.controls?.groups["ISO"]?.last?.selected == true)
+    #expect(camera.note.contains("一致"))
     let zoom = try #require(camera.controls?.groups["ズーム"]?.last)
     await camera.change(zoom)
     await camera.capture(1)
@@ -167,6 +184,14 @@ import SwiftUI
     #expect(camera.note.hasPrefix("仮想到達　"))
     #expect(camera.status?.position == camera.status?.slots["2"])
     #expect(!camera.canArm)
+    #if os(macOS)
+    if let path = ProcessInfo.processInfo.environment["CUEPIVOT_PREVIEW"] {
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+        let desk = Desk(url: folder.appendingPathComponent(UUID().uuidString))
+        try snapshot(WorkspaceView(monitor: monitor, desk: desk, rehearsal: .constant(false)),
+                     to: folder.appendingPathComponent("desk-virtual-arrived.png"))
+    }
+    #endif
     monitor.simulate(.idle)
     #expect(camera.canArm)
     if let path = ProcessInfo.processInfo.environment["CUEPIVOT_VIRTUAL_TRACE"] {

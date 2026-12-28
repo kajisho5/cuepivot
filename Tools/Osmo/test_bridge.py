@@ -6,12 +6,13 @@ import unittest
 import urllib.error
 import urllib.request
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import advanced
 import osmo_client
 from camlink import camera as cam
-from controls import controls
-from launch import start_server
+from controls import controls, matches
+from launch import start_server, SessionRegistry
 from motion import Bench
 
 
@@ -28,7 +29,8 @@ class FakeLink:
 
 class Fixture(osmo_client.App):
     def __init__(self):
-        super().__init__()
+        with patch("client.app.CameraRegistry", SessionRegistry):
+            super().__init__()
         self.target = "SIMULATED"
         self.link = "on"
         self.registry = SimpleNamespace(get=lambda _: {"model_id": 34})
@@ -126,6 +128,58 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.bench.lease)
         self.assertIn("目標値を観測", self.bench.note)
         self.assertEqual(len(self.link.moves), 2)
+
+    def test_late_arm_and_old_stop_cannot_change_new_lease(self):
+        self.assertTrue(self.action("capture"))
+        self.assertFalse(self.action("stop"))
+        self.assertFalse(self.action("arm"))
+        self.assertTrue(self.bench.handle(dict(action="arm", session=self.session, lease="next")))
+        self.assertFalse(self.action("stop"))
+        self.assertEqual(self.bench.lease, "next")
+        self.assertFalse(self.action("recall"))
+        self.assertFalse(self.link.moves)
+
+    def test_missing_pose_then_late_recovery_never_completes(self):
+        self.begin()
+        self.app.now += .31
+        self.app.pose()
+        self.assertIsNone(self.bench.lease)
+        self.assertEqual(len(self.link.moves), 4)
+        self.assertFalse(self.action("arm"))
+        self.assertEqual(self.bench.note, "停止未確認")
+
+    def test_orientation_mismatch_cannot_claim_arrival(self):
+        self.begin()
+        for _ in range(51):
+            self.app.now += .1
+            self.app.pose(pitch=1550)
+            self.action("pulse")
+        self.assertEqual(self.bench.note, "到達未確認・停止未確認")
+        self.assertIsNone(self.bench.lease)
+        self.assertEqual(len(self.link.moves), 4)
+
+    def test_link_changes_between_commands(self):
+        self.assertTrue(self.action("capture"))
+        self.assertTrue(self.action("arm"))
+        def replace(*args):
+            self.link.moves.append(args)
+            self.app.datalink = FakeLink()
+        self.link.send = replace
+        self.assertFalse(self.action("recall"))
+        self.assertNotIn((2, 184, cam.zoom_payload(1)), self.link.moves)
+        self.assertFalse(self.app.datalink.moves)
+        self.assertFalse(self.bench.status()["slots"])
+
+    def test_stale_zoom_blocks_recall_and_explains_why(self):
+        self.assertTrue(self.action("capture"))
+        self.assertTrue(self.action("arm"))
+        for _ in range(52):
+            self.app.now += .1
+            self.app.pose(zoom=None)
+            self.action("pulse")
+        self.assertFalse(self.action("recall"))
+        self.assertFalse(self.link.moves)
+        self.assertIn("倍率", self.bench.status()["reason"])
 
     def test_connection_setting_and_fallbacks(self):
         self.assertEqual(controls(self.app)["info"]["接続設定"], ["カメラ Wi-Fi"])
@@ -225,6 +279,34 @@ class BridgeTests(unittest.TestCase):
         self.begin()
         with self.assertRaises(urllib.error.HTTPError):
             get("/api/exposure/auto", b"{}", **headers)
+
+
+class PanelTests(unittest.TestCase):
+    def test_pairing_only_lasts_one_process(self):
+        registry = SessionRegistry()
+        self.assertFalse(hasattr(registry, "path"))
+        camera = SimpleNamespace(address="SIMULATED", ssid="synthetic", password="example",
+                                 advert={"model_id": 34}, name="Virtual")
+        registry.remember(camera)
+        registry.set_network(camera.address, "TEST", "session-only")
+        self.assertEqual(registry.network_password("TEST"), "session-only")
+        self.assertNotIn("password", registry.public()[0])
+        other = SessionRegistry()
+        self.assertFalse(other.public())
+        self.assertIsNone(other.network_password("TEST"))
+
+    def test_readback_requires_the_reported_pair(self):
+        state = dict(settings=dict(resolution_code=16, fps_code=4, wb="manual", wb_kelvin=5600,
+                                   iso_code=4), image=dict(color=0), capture_mode=1)
+        self.assertTrue(matches(state, "iso/4", {}))
+        self.assertFalse(matches(state, "iso/5", {}))
+        self.assertTrue(matches(state, "wb", dict(mode="manual", kelvin=5600)))
+        self.assertFalse(matches(state, "wb", dict(mode="manual", kelvin=5700)))
+        self.assertTrue(matches(state, "video-format", dict(res=16, fps=4)))
+        self.assertFalse(matches(state, "video-format", dict(res=16, fps=3)))
+        self.assertTrue(matches(state, "image", dict(name="color", value=0)))
+        self.assertFalse(matches({}, "iso/4", {}))
+        self.assertIsNone(matches(state, "photo", {}))
 
 
 if __name__ == "__main__":

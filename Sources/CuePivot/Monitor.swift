@@ -184,6 +184,13 @@ final class Monitor {
             detail = verdict == .unstable ? "再読結果が一致しません。" :
                 (verdict == .mismatch ? "途中で番号が変わりました。" : "割当外、ループ、または記録中です。")
         }
+        if virtual {
+            if verdict == .ready {
+                detail = "「仮想連動を有効にする」を押して、マクロ 01 または 02 を選びます。"
+            } else if verdict == .detected {
+                detail = "仮想カメラの状態を確認し、「待機を解除」で次の操作に進みます。"
+            }
+        }
         let time = String(format: "+%.3f s", Double(sample.readUS) / 1_000_000)
         history.insert(time + "    " + status + "    " + detail, at: 0)
         history = Array(history.prefix(4))

@@ -12,10 +12,12 @@ struct PocketStatus: Decodable, Sendable {
     let position: String?
     let note: String
     let ok: Bool?
+    var reason: String?
 }
 
 struct CameraChoice: Decodable, Sendable, Equatable {
     let label, path, body: String
+    var selected: Bool?
 }
 
 struct CameraControls: Decodable, Sendable {
@@ -98,6 +100,8 @@ final class Pocket {
     private(set) var lease: String?
     private(set) var triggered = false
     private(set) var ready = false
+    private(set) var signal = ""
+    @ObservationIgnored private var requestID = 0
     private let api: any CameraTransport
     private(set) var eligible: Set<Int> = [1, 2]
     var simulated: Bool { api is VirtualCamera }
@@ -117,8 +121,30 @@ final class Pocket {
             && eligible.contains(where: { status.slots[String($0)] != nil }) && lease == nil && !status.armed
     }
 
+    // Once the operator has asked for a reading, expire the panel on disconnect.
+    // Never adopt a replacement camera or overwrite an operation in progress.
+    func checkConnection() async {
+        guard !simulated, !busy, lease == nil, let session = status?.session else { return }
+        let id = requestID
+        let snapshot = try? await api.snapshot()
+        guard !Task.isCancelled, id == requestID, !busy, lease == nil, status?.session == session else { return }
+        guard let snapshot, snapshot.session == session else {
+            controls = nil
+            status = nil
+            signal = ""
+            note = "接続が切れたか、接続先が変わりました。再取得してください。"
+            return
+        }
+        if let oldReason = status?.reason, note == oldReason {
+            note = snapshot.reason ?? (snapshot.enabled ? "試験用・連動オフ" : "手動操作")
+        }
+        status = snapshot
+        signal = snapshot.reason ?? snapshot.position ?? ""
+    }
+
     func refresh() async {
         guard !busy, lease == nil else { return }
+        requestID += 1
         busy = true
         defer { busy = false }
         do {
@@ -127,8 +153,12 @@ final class Pocket {
             guard settings.session == snapshot.session else { throw URLError(.cancelled) }
             controls = settings
             status = snapshot
-            if let position = snapshot.position {
-                note = "取得値　" + position
+            signal = ""
+            if let reason = snapshot.reason {
+                note = reason
+            } else if let position = snapshot.position {
+                note = simulated ? "現在値　" + position : (snapshot.enabled ? "試験用・連動オフ" : "手動操作")
+                if !simulated { signal = position }
             } else if settings.groups.isEmpty {
                 note = "接続とカメラの撮影状態を確認してください。"
             } else {
@@ -137,13 +167,15 @@ final class Pocket {
         } catch {
             status = nil
             controls = nil
-            note = "Osmo に接続できません。scripts/osmo.sh の起動を確認してください。"
+            signal = ""
+            note = "Osmo に接続できません。「接続ツールを起動」を確認してください。"
         }
     }
 
     func change(_ option: CameraChoice) async {
         guard let session = controls?.session, status?.session == session, !busy, lease == nil,
               controls?.groups.values.contains(where: { $0.contains(option) }) == true else { return }
+        requestID += 1
         busy = true
         note = "カメラに問い合わせ中"
         do {
@@ -151,8 +183,19 @@ final class Pocket {
             if !simulated { try await Task.sleep(for: .milliseconds(450)) }
             busy = false
             await refresh()
-            if session == status?.session { note = "応答を受信しました。「状態」で取得値を確認してください。" }
+            guard session == status?.session else { return }
+            let observed = controls?.groups.values.joined().first {
+                $0.path == option.path && $0.body == option.body
+            }
+            if observed?.selected == true {
+                note = "取得値と一致 · " + option.label
+            } else if option.path == "advanced" {
+                note = "応答を受信しました。「状態」で確認してください。"
+            } else {
+                note = "応答あり・反映未確認。再取得してください。"
+            }
         } catch {
+            signal = ""
             busy = false
             controls = nil
             status = nil
@@ -162,6 +205,7 @@ final class Pocket {
 
     func capture(_ number: Int) async {
         guard let session = status?.session, !busy, lease == nil else { return }
+        requestID += 1
         busy = true
         defer { busy = false }
         do {
@@ -174,14 +218,21 @@ final class Pocket {
             }
             status = result
             note = result.ok == true ? result.note : "登録できません。最新の角度・倍率が必要です。"
-        } catch { note = "登録結果は未確認です。" }
+        } catch {
+            controls = nil
+            status = nil
+            signal = ""
+            note = "登録結果は未確認です。再取得してください。"
+        }
     }
 
     func arm() async {
         guard canArm, let session = status?.session else { return }
         let id = UUID().uuidString
+        signal = ""
         lease = id
         triggered = false
+        requestID += 1
         busy = true
         do {
             let reply = try await api.send("arm", session: session, lease: id)
@@ -257,11 +308,18 @@ final class Pocket {
         guard let session = status?.session, let id = lease else { return }
         end()
         let generation = epoch
+        let idAtStop = requestID
         note = simulated ? "仮想連動を解除しました。" : "連動解除・停止未確認。実機を確認してください。"
         Task { [weak self, api] in
             let reply = try? await api.send("stop", session: session, lease: id)
-            if self?.epoch == generation, self?.lease == nil, self?.status?.session == session {
-                self?.status = reply?.session == session ? reply : nil
+            guard let self, self.epoch == generation, self.requestID == idAtStop,
+                  self.lease == nil, self.status?.session == session else { return }
+            if let reply, reply.session == session {
+                self.status = reply
+            } else {
+                self.controls = nil
+                self.status = nil
+                self.signal = ""
             }
         }
     }
