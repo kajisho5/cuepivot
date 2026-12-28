@@ -96,3 +96,22 @@ private let target = Pose(14, -3, 2)
         }
     }
 }
+
+@Test func repeatedSameAndAlternatingMacros() throws {
+    var rig = try Rehearsal(project: .example)
+    var previous = UUID()
+    for turn in 1...1000 {
+        let number = (turn / 2) % 2 + 1
+        rig.arm()
+        rig.press(number, scenario: .normal, at: 0)
+        let id = try #require(rig.motion?.id)
+        rig.step(id: previous, at: 10_000)
+        rig.press(3 - number, scenario: .normal, at: 50)
+        for t in stride(from: UInt64(100), through: 3000, by: 100) { rig.step(id: id, at: t) }
+        #expect(rig.selected?.number == number)
+        #expect(rig.motion?.state == .arrived)
+        #expect(rig.count == turn)
+        rig.acknowledge()
+        previous = id
+    }
+}
