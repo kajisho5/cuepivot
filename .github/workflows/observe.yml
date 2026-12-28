@@ -12,5 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift --version && xcodebuild -version
-      - run: swift test
+      - run: CUEPIVOT_PREVIEW="$RUNNER_TEMP/demo.png" swift test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-preview
+          path: ${{ runner.temp }}/demo.png
+          if-no-files-found: error
       - run: swift build -c release

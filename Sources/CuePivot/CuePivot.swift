@@ -1,0 +1,129 @@
+#if os(macOS)
+import SwiftUI
+import UniformTypeIdentifiers
+import CueCore
+
+@main
+struct CuePivotApp: App {
+    @State private var monitor = Monitor()
+
+    var body: some Scene {
+        Window("CuePivot", id: "observer") {
+            ObserverView(monitor: monitor)
+                .preferredColorScheme(.dark)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    monitor.stop()
+                }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+                    if monitor.active { monitor.stop("スリープで観測終了") }
+                }
+                .onDisappear { monitor.stop() }
+        }
+        .windowResizability(.contentMinSize)
+    }
+}
+
+struct ObserverView: View {
+    @Bindable var monitor: Monitor
+    @State private var saveFailed = false
+    private var demo: Bool { monitor.trace?.source == .demo }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Text("マクロ割当").font(.title.bold())
+                Spacer()
+                Label("観測専用", systemImage: "eye")
+                Divider().frame(height: 15)
+                Text(demo ? "デモ記録" : (Device.available ? "ATEM" : "SDK なし"))
+                    .foregroundStyle(demo ? Color.orange : .secondary)
+            }
+            HStack {
+                if Device.available {
+                    TextField("ATEM の IPv4 アドレス", text: $monitor.address)
+                        .frame(width: 210).disabled(monitor.active)
+                    Button("接続") { monitor.connect() }.disabled(!monitor.canConnect || monitor.active)
+                } else {
+                    Text("デモ版では ATEM に接続しません。").foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !monitor.active {
+                    Button("デモを開始") { monitor.advanceDemo() }
+                } else if demo {
+                    Button("次の操作  \(monitor.demoStep) / \(Demo.steps.count)") { monitor.advanceDemo() }
+                        .disabled(monitor.demoStep == Demo.steps.count)
+                }
+                Button("CSV を保存") { save() }.disabled(monitor.trace?.rows.isEmpty != false)
+            }
+            .controlSize(.large)
+
+            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow {
+                    ForEach(["ATEM 番号", "画角名（仮）", "パン", "チルト", "ズーム", "状態"], id: \.self) {
+                        Text($0).frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                    }
+                }.foregroundStyle(.secondary)
+                ForEach(Monitor.indices, id: \.self) { i in
+                    let selected = monitor.index == i
+                    let values = demo ? (i == 0 ? ["会場全景", "0.0°", "0.0°", "1.0×"] :
+                        ["演台の寄り", "+14.0°", "−3.0°", "2.0×"]) : ["未登録", "—", "—", "—"]
+                    let number = Reading(.waiting, index: i).number ?? 0
+                    GridRow {
+                        Text(String(format: "%02llu", number)).padding(16)
+                        ForEach(values.indices, id: \.self) { j in Text(values[j]).padding(14) }
+                        Text(selected ? "観測中" : "—").padding(14)
+                    }
+                    .font(.title3.monospacedDigit())
+                    .foregroundStyle(selected ? Color.cyan : .primary)
+                    .background(selected ? Color.blue.opacity(0.18) : Color.clear)
+                }
+            }
+            .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+
+            HStack {
+                Text("直近の操作").font(.headline)
+                Spacer()
+                if let trace = monitor.trace {
+                    Text("検出 \(trace.detections) 回   /   記録 \(trace.rows.count) 件   /   省略 \(trace.omitted) 件")
+                        .monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                if monitor.history.isEmpty { Text("観測を開始するとここに表示されます。") }
+                ForEach(monitor.history.indices, id: \.self) { i in
+                    Text(monitor.history[i]).monospacedDigit().foregroundStyle(i == 0 ? Color.primary : .secondary)
+                }
+            }.frame(minHeight: 104, alignment: .top)
+            Spacer(minLength: 0)
+            Divider()
+            HStack {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(monitor.status).font(.title2.bold()).foregroundStyle(monitor.warning ? Color.orange : .mint)
+                    Text(monitor.detail).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button("観測を終了", systemImage: "stop.fill") { monitor.stop() }
+                    .buttonStyle(.borderedProminent).tint(.red).controlSize(.large).disabled(!monitor.active)
+            }
+        }
+        .padding(26)
+        .frame(minWidth: 920, minHeight: 590)
+        .background(Color(red: 0.09, green: 0.11, blue: 0.15))
+        .alert("CSV を保存できませんでした", isPresented: $saveFailed) { Button("閉じる") {} }
+    }
+
+    private func save() {
+        guard let trace = monitor.trace else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "CuePivot-\(trace.source.rawValue).csv"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try trace.csv.write(to: url, atomically: true, encoding: .utf8) }
+        catch { saveFailed = true }
+    }
+}
+#else
+@main struct Unsupported {
+    static func main() { print("CuePivot requires macOS.") }
+}
+#endif

@@ -1,0 +1,128 @@
+import CueCore
+import Foundation
+import Observation
+
+@MainActor @Observable
+final class Monitor {
+    var address = ""
+    private(set) var trace: Trace?
+    private(set) var active = false
+    private(set) var status = "未接続"
+    private(set) var detail = "観測のみ。カメラと映像は操作しません。"
+    private(set) var index: UInt32?
+    private(set) var history: [String] = []
+    private(set) var demoStep = 0
+    private(set) var warning = false
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var generation: UInt64 = 0
+    private var previous: Reading?
+    private var previousVerdict: Verdict?
+    static let indices: [UInt32] = [0, 1]
+
+    var canConnect: Bool {
+        let parts = address.split(separator: ".", omittingEmptySubsequences: false)
+        return Device.available && parts.count == 4 && parts.allSatisfy {
+            guard let octet = UInt8($0) else { return false }
+            return String(octet) == $0
+        } && parts.first != "0"
+    }
+
+    func connect() {
+        guard canConnect, !active else { return }
+        start()
+        status = "接続中"
+        detail = "ATEM の応答を待っています。"
+        let id = generation
+        let host = address
+        task = Task {
+            do {
+                for try await input in Device.events(address: host) {
+                    guard generation == id, !Task.isCancelled else { return }
+                    switch input {
+                    case .connected(let count):
+                        trace = Trace(source: .device, capacity: count, allowed: Set(Self.indices))
+                    case .sample(let sample):
+                        consume(sample)
+                    }
+                }
+                if generation == id { stop("接続終了") }
+            } catch {
+                guard generation == id else { return }
+                stop(error as? Device.Failure == .connection ? "接続失敗" : "観測中断")
+                warning = true
+                detail = "接続先とマクロ状態を確認し、手動で再接続してください。"
+            }
+        }
+    }
+
+    func advanceDemo() {
+        if !active {
+            start()
+            trace = Trace(source: .demo, capacity: 2, allowed: Set(Self.indices))
+        }
+        guard trace?.source == .demo, demoStep < Demo.steps.count else { return }
+        consume(Demo.sample(demoStep))
+        demoStep += 1
+    }
+
+    private func start() {
+        generation += 1
+        trace = nil
+        previous = nil
+        previousVerdict = nil
+        warning = false
+        history.removeAll()
+        demoStep = 0
+        active = true
+    }
+
+    func stop(_ reason: String = "観測終了") {
+        generation += 1
+        task?.cancel()
+        task = nil
+        active = false
+        index = nil
+        status = reason
+        detail = "次の観測開始で記録を消去します。必要なら先に CSV を保存してください。"
+    }
+
+    private func consume(_ sample: Sample) {
+        let reading = sample.first
+        guard let verdict = trace?.record(reading, sample.second, at: sample.readUS,
+                                          notified: sample.notifiedUS, signals: sample.signals) else { return }
+        // Keep periodic reads in the CSV without flooding the visible history.
+        if sample.signals == 0, previous == reading,
+           (verdict == previousVerdict || verdict == .duplicate) { return }
+        previous = reading
+        previousVerdict = verdict
+        index = verdict == .unstable ? nil : reading.index
+        let number = reading.number.map { String(format: "%02llu", $0) } ?? "—"
+        let prefix = "マクロ " + number
+        warning = false
+        switch verdict {
+        case .ready:
+            status = "受付可能"
+            detail = "ATEM はアイドルです。専用マクロ 01 または 02 を実行してください。"
+        case .tracking:
+            status = "実行中"
+            detail = prefix + " のユーザー待機を待っています。"
+        case .detected:
+            status = "待機を検出"
+            detail = prefix + " を 1 回記録しました。再開・停止は ATEM で行ってください。"
+        case .duplicate:
+            status = "待機中"
+            detail = prefix + " は記録済みです。重複は数えません。"
+        case .needsIdle:
+            status = "受付保留"
+            detail = prefix + " は数えません。ATEM のアイドルを確認してください。"
+        case .mismatch, .unsupported, .unstable:
+            warning = true
+            status = "対象外"
+            detail = verdict == .unstable ? "再読結果が一致しません。" :
+                (verdict == .mismatch ? "途中で番号が変わりました。" : "割当外、ループ、または記録中です。")
+        }
+        let time = String(format: "+%.3f s", Double(sample.readUS) / 1_000_000)
+        history.insert(time + "    " + status + "    " + detail, at: 0)
+        history = Array(history.prefix(4))
+    }
+}

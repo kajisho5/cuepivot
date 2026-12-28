@@ -8,7 +8,7 @@ let package = Package(
         .target(name: "CueCore"),
         .target(name: "ATEMBridge"),
         .executableTarget(name: "CuePivot", dependencies: ["CueCore", "ATEMBridge"]),
-        .testTarget(name: "CueCoreTests", dependencies: ["CueCore"])
+        .testTarget(name: "CueCoreTests", dependencies: ["CueCore", "CuePivot"])
     ],
     cxxLanguageStandard: .cxx17
 )
