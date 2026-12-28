@@ -31,6 +31,14 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check(self.idle, self.wait, self.duplicate.replace("duplicate", "detected"))
 
+    def test_udp_snapshot(self):
+        idle = self.idle.replace("device,100,1,,0", "udp,100,1,0,1")
+        wait = self.wait.replace("device", "udp").replace("10,2,20", "20,1,20")
+        data = "\n".join([self.header, idle, wait])
+        self.assertTrue(audit(io.StringIO(data), "udp", [2])["match"])
+        with self.assertRaises(ValueError):
+            audit(io.StringIO(data.replace("20,1,20", "10,1,20")), "udp", [2])
+
     def test_start_in_wait(self):
         waiting = self.wait.replace(",2,10,", ",1,10,").replace("detected", "needsIdle")
         self.assertTrue(self.check(waiting, expected=())["match"])

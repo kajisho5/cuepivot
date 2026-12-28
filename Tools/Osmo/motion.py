@@ -31,6 +31,7 @@ class Bench:
     def __init__(self, app, enabled=False, clock=time.monotonic):
         self.app, self.enabled, self.clock = app, enabled, clock
         self.lock = threading.RLock()
+        self.commands = threading.Lock()
         self.link = None
         self.target = None
         self.reset()
@@ -38,6 +39,7 @@ class Bench:
     def reset(self):
         self.session = secrets.token_hex(16)
         self.slots = {}
+        self.extra = {}
         self.angles = self.lens = None
         self.angle_time = self.lens_time = 0
         self.lease = None
@@ -71,7 +73,7 @@ class Bench:
                 if topic and topic[0] == "cam_lens_state":
                     raw = topic[1]
                     lens = int.from_bytes(raw[14:16], "little")
-                    self.lens = lens if cam.ZOOM_UNIT <= lens <= 12 * cam.ZOOM_UNIT else None
+                    self.lens = lens if len(raw) >= 16 and cam.ZOOM_UNIT <= lens <= 12 * cam.ZOOM_UNIT else None
                     self.lens_time = self.clock()
 
     def frame(self):
@@ -83,7 +85,7 @@ class Bench:
         status = app.state.snapshot()
         if (not status["connected"] or not status["fresh"] or status["playback"]
                 or status["media_mode"] or status["capture_mode"] != cam.MODE_VIDEO
-                or (status["image"] or {}).get("color") == 0x41):
+                or (status["image"] or {}).get("color") in (None, 0x41)):
             return None
         return Frame(*self.angles, self.lens)
 
@@ -151,6 +153,8 @@ class Bench:
             current = self.frame()
             n = body.get("number")
             if current is None:
+                return False
+            if action in ("capture", "arm") and (self.commands.locked() or self.clock() - self.lens_time > 5):
                 return False
             if action == "capture" and n in (1, 2) and not self.lease:
                 self.slots[n] = current

@@ -47,7 +47,7 @@ def audit(stream, source, expected):
     for seq, row in enumerate(reader, 1):
         try:
             require(len(row) == len(HEADER), "wrong field count")
-            require(row[0] == source, "wrong source (demo/device)")
+            require(row[0] == source, "wrong source (demo/device/udp)")
             require(uint(row[2]) == seq, "incomplete trace or sequence gap")
             if capacity is None:
                 capacity = uint(row[1])
@@ -63,6 +63,8 @@ def audit(stream, source, expected):
             previous = now
             signals += batch
             first, second = row[6:11], row[11:16]
+            if source == "udp":
+                require(batch == 1 and row[3] == row[5] and first == second, "invalid UDP snapshot")
             state, number, blocked = reading(first)
             reading(second)
             verdict = row[16]

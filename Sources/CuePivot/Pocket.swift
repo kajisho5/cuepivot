@@ -98,7 +98,13 @@ final class Pocket {
             guard settings.session == snapshot.session else { throw URLError(.cancelled) }
             controls = settings
             status = snapshot
-            note = snapshot.position ?? "4P の位置未取得。接続、動画モードと Follow 設定を確認してください。"
+            if let position = snapshot.position {
+                note = "取得値　" + position
+            } else if settings.groups.isEmpty {
+                note = "接続とカメラの撮影状態を確認してください。"
+            } else {
+                note = "設定を取得しました。画角登録は 4P の通常動画・Follow で試せます。"
+            }
         } catch {
             status = nil
             controls = nil
@@ -110,7 +116,7 @@ final class Pocket {
         struct Result: Decodable { let ok: Bool }
         guard let session = controls?.session, !busy, lease == nil else { return }
         busy = true
-        note = "設定を送信中"
+        note = "カメラに問い合わせ中"
         do {
             let result: Result = try await api.request("api/" + option.path,
                                                        body: Data(option.body.utf8), session: session)
@@ -118,7 +124,7 @@ final class Pocket {
             try await Task.sleep(for: .milliseconds(450))
             busy = false
             await refresh()
-            if session == status?.session { note = "要求を受け付けました。現在値は「状態」で再確認してください。" }
+            if session == status?.session { note = "応答を受信しました。「状態」で取得値を確認してください。" }
         } catch {
             busy = false
             note = "設定結果は未確認です。再取得してください。"

@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 from types import SimpleNamespace
 
+import advanced
 import osmo_client
 from camlink import camera as cam
 from controls import controls
@@ -103,6 +104,17 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.action("arm"))
         self.assertFalse(self.link.moves)
 
+    def test_expired_lens_and_oversize_move(self):
+        self.app.now += 6
+        self.app.pose(zoom=None)
+        self.assertFalse(self.action("capture"))
+        self.app.pose()
+        self.assertTrue(self.action("capture"))
+        self.app.pose(yaw=401)
+        self.assertTrue(self.action("arm"))
+        self.assertFalse(self.action("recall"))
+        self.assertFalse(self.link.moves)
+
     def test_arrival_needs_lens_report(self):
         self.begin()
         for i in range(12):
@@ -125,6 +137,65 @@ class BridgeTests(unittest.TestCase):
         self.assertIn("ISO（参考）", panel["groups"])
         self.assertIn("撮影モード（参考）", panel["groups"])
 
+    def test_action_menu_cannot_recall_or_send_pocket_settings(self):
+        self.app.registry.get = lambda _: {"model_id": 0x14}
+        panel = controls(self.app)
+        self.assertIn("撮影", panel["groups"])
+        self.assertFalse(any("ジンバル" in group or "音声" in group for group in panel["groups"]))
+        self.assertIsNone(self.bench.status()["position"])
+        self.assertFalse(self.action("capture"))
+        with self.assertRaises(ValueError):
+            advanced.perform(self.bench, {"key": "channel"}, self.session)
+
+    def test_typed_reads_verify_writes(self):
+        calls = []
+        values = {0x20: b"\x01", 0x3B: b"\x01\x02", 0x0F: b"\x06", 0x4C: b"\0",
+                  0x39: bytes(range(5)) + b"\x01" + bytes(range(56))}
+
+        def request(group, cmd, payload, **kwargs):
+            self.assertEqual((group, cmd), (2, 0x8E))
+            pid = payload[2]
+            if payload[0] == 0:
+                reply = b"\0" + payload + bytes([len(values[pid])]) + values[pid]
+            else:
+                calls.append(payload)
+                values[pid] = payload[5:]
+                reply = b"\0"
+            return {"ok": True, "reply": reply.hex()}
+
+        self.app.request = request
+        for key, current, new in [("channel", 1, 2), ("focus_track", 2, 0), ("iso_limit", 6, 5),
+                                  ("vocal", 0, 1), ("glamour", 1, 0)]:
+            self.assertTrue(advanced.perform(self.bench, dict(key=key), self.session))
+            self.assertTrue(advanced.perform(self.bench, dict(key=key, previous=current, value=new), self.session))
+            self.assertEqual(self.bench.extra[key][1], new)
+        self.assertEqual(calls[1], bytes.fromhex("01013b00020100"))
+        self.assertEqual(values[0x39], bytes(range(5)) + b"\0" + bytes(range(56)))
+        values[0x20] = b"\x03"  # another operator changed the channel
+        self.assertFalse(advanced.perform(self.bench, dict(key="channel", value=1, previous=2), self.session))
+        self.assertEqual(len(calls), 5)
+
+    def test_dsp_and_invalid_replies(self):
+        blob = bytearray(range(26))
+        blob[2] = 0x18
+
+        def request(group, cmd, payload, **kwargs):
+            if cmd == 0x9F:
+                blob[:] = payload
+                return {"ok": True, "reply": "00"}
+            self.assertEqual(cmd, 0xA0)
+            return {"ok": True, "reply": "00" + blob.hex()}
+
+        self.app.request = request
+        self.assertTrue(advanced.perform(self.bench, dict(key="audio"), self.session))
+        self.assertTrue(advanced.perform(self.bench, dict(key="audio", previous=0x18, value=0x1A), self.session))
+        self.assertEqual(blob, bytes([0, 1, 0x1A]) + bytes(range(3, 26)))
+        for raw in ("", "00", "00000120000201", "0000013b000100"):
+            self.app.request = lambda *a, **k: {"ok": True, "reply": raw}
+            with self.assertRaises(ValueError):
+                advanced.perform(self.bench, dict(key="channel"), self.session)
+        self.assertFalse(advanced.choices("iso_limit", 0x41))
+
     def test_options_and_loopback(self):
         panel = controls(self.app)
         self.assertIn("ISO", panel["groups"])
@@ -146,6 +217,11 @@ class BridgeTests(unittest.TestCase):
         headers = {"X-CuePivot": "1", "X-Cue-Session": self.session}
         self.assertTrue(get("/api/exposure/manual", b"{}", **headers)["ok"])
         self.assertEqual(self.app.options_sent, [(30, b"\x04\x00")])
+        self.app.request = lambda *a, **k: {"ok": True, "reply": "00000120000102"}
+        self.assertTrue(get("/api/advanced", b'{"key":"channel"}', **headers)["ok"])
+        self.assertEqual(get("/cue/controls")["info"]["音声チャンネル（取得時）"], ["ステレオ"])
+        with self.assertRaises(urllib.error.HTTPError):
+            get("/api/media/delete", b"{}")
         self.begin()
         with self.assertRaises(urllib.error.HTTPError):
             get("/api/exposure/auto", b"{}", **headers)

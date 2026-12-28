@@ -8,7 +8,8 @@ import time
 import osmo_client
 from camlink import datalink
 from client import server
-from controls import controls
+import advanced
+from controls import controls, model_id
 from motion import Bench
 
 
@@ -28,7 +29,13 @@ class LocalServer(server._Server):
                 if self.path == "/cue":
                     return self._json(self.server.bench.status())
                 if self.path == "/cue/controls":
-                    return self._json(controls(self.server.bench.app))
+                    bench = self.server.bench
+                    with bench.lock:
+                        before = bench.status()["session"]
+                        panel = controls(bench.app)
+                        if panel["session"] != before:
+                            return self._bad("camera changed")
+                    return self._json(panel)
                 super().do_GET()
 
             def do_POST(self):
@@ -46,14 +53,28 @@ class LocalServer(server._Server):
                     except (TypeError, ValueError, KeyError):
                         return self._bad("invalid request")
                     return self._json(dict(ok=ok, **bench.status()))
-                if self.headers.get("X-CuePivot") == "1":
-                    # Native menu selections are valid only for this connection.
-                    if (self.headers.get("X-Cue-Session") != bench.status()["session"]
-                            or bench.app.pocket_model() != 0x22 or bench.app.link != "on"):
-                        return self._bad("camera changed")
-                if bench.status()["armed"]:
-                    return self._bad("stop CuePivot before using camera controls")
-                super().do_POST()
+                if self.path == "/api/media/delete":
+                    return self.send_error(403)
+                with bench.commands:
+                    if bench.status()["armed"]:
+                        return self._bad("stop CuePivot before using camera controls")
+                    native = self.headers.get("X-CuePivot") == "1"
+                    session = self.headers.get("X-Cue-Session")
+                    if native:
+                        state = bench.app.state.snapshot()
+                        if (session != bench.status()["session"] or not model_id(bench.app)
+                                or bench.app.link != "on" or not state["connected"] or not state["fresh"]
+                                or state["playback"] or state["media_mode"]):
+                            return self._bad("camera changed")
+                    if self.path == "/api/advanced":
+                        if not native:
+                            return self.send_error(403)
+                        try:
+                            ok = advanced.perform(bench, self._body(), session)
+                        except (TypeError, ValueError, KeyError):
+                            ok = False
+                        return self._json(dict(ok=ok))
+                    super().do_POST()
 
         super().__init__(address, Local)
 

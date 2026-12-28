@@ -1,8 +1,15 @@
 """Build native menu choices from Osmo Client's mode-specific API."""
 import json
 
+import advanced
+from camlink.models import MODELS, UNSUPPORTED_MODELS
 from client.server import exposure_options
 from camlink import camera as cam
+
+
+def model_id(app):
+    model = (app.registry.get(app.target) or {}).get("model_id")
+    return model if model in MODELS and model not in UNSUPPORTED_MODELS else None
 
 
 def controls(app):
@@ -23,8 +30,14 @@ def controls(app):
         for option in options[key]:
             item(name, option[title], endpoint + str(option[field]))
 
-    if state["connected"] and state["fresh"] and app.pocket_model() == 0x22:
+    model = model_id(app)
+    active = (state["connected"] and state["fresh"] and app.link == "on" and model
+              and not state["playback"] and not state["media_mode"])
+    if active:
+        supported = {entry["code"] for entry in cam.multiview_modes(model)}
         for code in options["capture_modes"] if options["capture_modes"] is not None else options["mode_names"]:
+            if code not in supported:
+                continue
             item("撮影モード", options["mode_names"].get(code, code), f"mode/{code}")
         for mode in options["modes"]:
             item("露出", mode, "exposure/" + mode)
@@ -54,15 +67,16 @@ def controls(app):
                                          ("ハイパーラプス", "hyperlapse", "ratio", "ratio")]:
             for opt in options[key]:
                 item(group, opt["label"], "lapse", **{param: opt[field]})
-        for mode in cam.GIMBAL_MODES:
-            item("ジンバル", mode, "gimbal", action="mode", value=mode)
-        for speed in cam.GIMBAL_SPEEDS:
-            item("ジンバル速度", speed, "gimbal", action="speed", value=speed)
-        for action in ("recenter", "flip"):
-            item("ジンバル", action, "gimbal", action=action)
-        if (state["image"] or {}).get("color") != 0x41:
-            for zoom in state["pocket"]["zoom_stops"]:
-                item("ズーム", f"{zoom}×", "zoom", factor=zoom)
+        if app.pocket_model():
+            for mode in cam.GIMBAL_MODES:
+                item("ジンバル", mode, "gimbal", action="mode", value=mode)
+            for speed in cam.GIMBAL_SPEEDS:
+                item("ジンバル速度", speed, "gimbal", action="speed", value=speed)
+            for action in ("recenter", "flip"):
+                item("ジンバル", action, "gimbal", action=action)
+            if (state["image"] or {}).get("color") != 0x41:
+                for zoom in state["pocket"]["zoom_stops"]:
+                    item("ズーム", f"{zoom}×", "zoom", factor=zoom)
         item("撮影", "録画開始", "record/start")
         item("撮影", "録画停止", "record/stop")
         item("撮影", "写真を撮影", "photo")
@@ -73,6 +87,10 @@ def controls(app):
             "lapse", "pocket", "video_age", "playback", "media_mode", "topics", "multiview",
             "media_state", "downloads_active", "recovery"]
     info = {k: state.get(k) for k in keys}
+    if model:
+        info["機種"] = MODELS[model]
+    if active and model == 0x22:
+        advanced.extend(item, info, state, app.bench)
     known = app.registry.get(app.target) if app.target else None
     if known:
         info["接続設定"] = "共有 Wi-Fi" if known.get("network") else "カメラ Wi-Fi"
