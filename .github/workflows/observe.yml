@@ -18,4 +18,4 @@ jobs:
           name: mac-preview
           path: ${{ runner.temp }}/demo.png
           if-no-files-found: error
-      - run: swift build -c release
+      - run: scripts/build-mac.sh

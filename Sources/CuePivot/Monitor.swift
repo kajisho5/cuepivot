@@ -98,23 +98,24 @@ final class Monitor {
         index = verdict == .unstable ? nil : reading.index
         let number = reading.number.map { String(format: "%02llu", $0) } ?? "—"
         let prefix = "マクロ " + number
+        let demo = trace?.source == .demo
         warning = false
         switch verdict {
         case .ready:
             status = "受付可能"
-            detail = "ATEM はアイドルです。専用マクロ 01 または 02 を実行してください。"
+            detail = demo ? "アイドルを確認しました。次の操作に進めます。" : "ATEM はアイドルです。専用マクロ 01 または 02 を実行してください。"
         case .tracking:
             status = "実行中"
             detail = prefix + " のユーザー待機を待っています。"
         case .detected:
             status = "待機を検出"
-            detail = prefix + " を 1 回記録しました。再開・停止は ATEM で行ってください。"
+            detail = prefix + (demo ? " を 1 回記録しました。" : " を 1 回記録しました。再開・停止は ATEM で行ってください。")
         case .duplicate:
             status = "待機中"
             detail = prefix + " は記録済みです。重複は数えません。"
         case .needsIdle:
             status = "受付保留"
-            detail = prefix + " は数えません。ATEM のアイドルを確認してください。"
+            detail = prefix + (demo ? " はアイドルの前なので数えません。" : " は数えません。ATEM のアイドルを確認してください。")
         case .mismatch, .unsupported, .unstable:
             warning = true
             status = "対象外"

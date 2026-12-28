@@ -50,15 +50,15 @@ struct ObserverView: View {
                 if !monitor.active {
                     Button("デモを開始") { monitor.advanceDemo() }
                 } else if demo {
-                    Button("次の操作  \(monitor.demoStep) / \(Demo.steps.count)") { monitor.advanceDemo() }
+                    Button(monitor.demoStep == Demo.steps.count ? "デモ完了" : "次の操作  \(monitor.demoStep) / \(Demo.steps.count)") { monitor.advanceDemo() }
                         .disabled(monitor.demoStep == Demo.steps.count)
                 }
                 Button("CSV を保存") { save() }.disabled(monitor.trace?.rows.isEmpty != false)
             }
             .controlSize(.large)
 
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow {
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
                     ForEach(["ATEM 番号", "画角名（仮）", "パン", "チルト", "ズーム", "状態"], id: \.self) {
                         Text($0).frame(maxWidth: .infinity, alignment: .leading).padding(14)
                     }
@@ -68,17 +68,19 @@ struct ObserverView: View {
                     let values = demo ? (i == 0 ? ["会場全景", "0.0°", "0.0°", "1.0×"] :
                         ["演台の寄り", "+14.0°", "−3.0°", "2.0×"]) : ["未登録", "—", "—", "—"]
                     let number = Reading(.waiting, index: i).number ?? 0
-                    GridRow {
-                        Text(String(format: "%02llu", number)).padding(16)
-                        ForEach(values.indices, id: \.self) { j in Text(values[j]).padding(14) }
-                        Text(selected ? "観測中" : "—").padding(14)
+                    HStack(spacing: 0) {
+                        let fields = [String(format: "%02llu", number)] + values + [selected ? "観測中" : "—"]
+                        ForEach(fields.indices, id: \.self) { j in
+                            Text(fields[j]).frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                        }
                     }
                     .font(.title3.monospacedDigit())
                     .foregroundStyle(selected ? Color.cyan : .primary)
                     .background(selected ? Color.blue.opacity(0.18) : Color.clear)
                 }
             }
-            .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+            .background(.white.opacity(0.055))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
 
             HStack {
                 Text("直近の操作").font(.headline)

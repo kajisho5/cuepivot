@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.cuepivot.observer</string>
+    <key>CFBundleExecutable</key><string>CuePivot</string>
+    <key>CFBundleName</key><string>CuePivot</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.1</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>指定した ATEM に接続し、マクロの再生状態と番号を読み取ります。</string>
+</dict>
+</plist>
