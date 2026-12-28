@@ -11,6 +11,8 @@ open .build/demo/CuePivot.app
 
 「ATEM・Osmo」で ATEM の IPv4 アドレスを指定し、UDP 9910 に接続します。接続開始と受信確認だけを送信します。初期通知のマクロ数（_MAC）、記録状態（MRcS）、再生状態（MRPr）がそろい、初期化完了（InCm）を受けるまで検出を始めません。接続時にすでに待機中なら、アイドルを経るまで検出しません。初期化 10 秒超、パケットの欠落、無通信 3 秒などで観測を中断します。機種・ファームウェアにより必要な通知が届かない可能性があります。
 
+製品表示（_pin）とマクロ情報（MPrp）が届けば、製品名、総枠数と 01・02 の名前・使用状況を確認できます。マクロ情報は CSV に含めません。通常の観測では通知自体を検証するため、マクロ情報の有無にかかわらず待機判定を記録します。UDP での実機連動は情報がそろった使用中の番号だけに限定し、未対応操作フラグが付いた番号を除きます。連動中の製品表示・対象マクロ情報の変更で連動を中止します。マクロ自体の操作内容は読み出していないため、同じ名称・フラグのままの編集は検知できません。任意の SDK 版にはこの情報の照合機能がありません。
+
 ## 任意の公式 SDK ビルド
 
 [SDK 規約](https://www.blackmagicdesign.com/support/modal/download-with-terms-start/bmd-standard-sdk)を確認し、正当に利用できる開発環境でのみ試します。SDK の取得・同意・機器更新をスクリプトは行いません。SDK は作業ツリー外で管理し、公式の ATEM Software と互換性のある機器を用意します。公共の CI は SDK を使いません。
@@ -37,7 +39,7 @@ SDK の構成が違う場合は同梱のビルド手順に従い、リンク方�
 ## 証拠と判定
 
 - 1 接続ごとに最大 5,000 件をメモリに保持し、超過すると古い順に省略します。「CSV を保存」は押した時点の記録を保存します。新しい観測またはデモを開始すると前回の記録は消えます。
-- source は demo / udp / device（公式 SDK）、capacity はマクロ枠数。sequence は読み取りの通番です。last_notify_us は集約した最後の通知時刻、signals は通知数、read_us は最初の読み取り開始時刻です。時刻はセッション開始からのマイクロ秒で、ATEM のボタンを押した実時刻とは異なります。デモは合成時刻です。
+- source は demo（固定デモ） / virtual（仮想機材） / udp / device（公式 SDK）、capacity はマクロ枠数。sequence は読み取りの通番です。last_notify_us は集約した最後の通知時刻、signals は通知数、read_us は最初の読み取り開始時刻です。時刻はセッション開始からのマイクロ秒で、ATEM のボタンを押した実時刻とは異なります。デモは合成時刻です。
 - UDP では通知から得たスナップショットを使います。check_ は同じ値の複製、signals は 1、通知・読取は同時刻です。同じパケットの再送は記録しません。独立した再読確認や遅延測定には使えません。
 - SDK では通知時と約 500 ms ごとの補助読取で、再生状態、index、表示番号、ループ、記録中フラグを 2 回取得します。通知なしの場合は通知時刻が空欄、signals が 0 です。check_ は 2 回目の値です。待機が続けば補助読取でも duplicate になります。通知の重複回数と同一視しません。
 - verdict が detected の行だけが検出数に入ります。ready は受付可能、tracking は実行中、needsIdle はアイドル待ち、duplicate は消費済み、mismatch は番号変更、unsupported は対象外、unstable は再読不一致です。読み取り中の新しい通知、切断、読取失敗、処理の滞留による溢れは観測中断とし、自動で再接続しません。
@@ -49,6 +51,7 @@ ATEM 観測は専用マクロ 01・02 のみを検出します。リハーサル
 
 ```sh
 python3 scripts/audit_trace.py CuePivot-demo.csv --source demo --expect 02,01
+python3 scripts/audit_trace.py CuePivot-virtual.csv --source virtual --expect 02
 python3 scripts/audit_trace.py CuePivot-udp.csv --source udp --expect 01,02,02
 python3 scripts/audit_trace.py CuePivot-device.csv --expect 01,02,02
 python3 scripts/audit_trace.py CuePivot-device.csv --expect none

@@ -1,5 +1,6 @@
 """No real device, identifiers or recordings. Uses the pinned upstream HTTP implementation."""
 import json
+import random
 import struct
 import threading
 import unittest
@@ -180,6 +181,66 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.action("recall"))
         self.assertFalse(self.link.moves)
         self.assertIn("倍率", self.bench.status()["reason"])
+
+    def test_one_thousand_sessions_with_late_commands(self):
+        """200 trials per scenario. Keep the seed fixed for repeatable timing."""
+        rng = random.Random(932801)
+        previous = None
+        for index in range(1000):
+            scenario = ("cancel", "stop", "silence", "reconnect", "arrival")[index % 5]
+            with self.subTest(index=index, scenario=scenario):
+                link = self.app.datalink = FakeLink()
+                self.app.now += 2
+                self.app.pose()
+                token = dict(session=self.bench.status()["session"], lease=str(index), number=1)
+
+                def send(action):
+                    return self.bench.handle(dict(token, action=action))
+
+                self.assertTrue(send("capture"))
+                self.assertTrue(send("arm"))
+                if previous:
+                    self.assertFalse(self.bench.handle(dict(previous, action="stop")))
+                    self.assertFalse(self.bench.handle(dict(previous, action="recall")))
+                previous = token
+                if scenario == "cancel":
+                    self.assertTrue(send("stop"))
+                    self.assertFalse(send("arm"))
+                    self.assertFalse(send("recall"))
+                    self.assertFalse(link.moves)
+                    continue
+
+                self.app.pose(yaw=rng.randint(0, 75))
+                self.assertTrue(send("recall"))
+                for _ in range(rng.randint(1, 10)):
+                    self.assertFalse(send("recall"))
+                    self.app.now += rng.uniform(.02, .14)
+                    self.app.pose(yaw=rng.randint(0, 75))
+                    self.assertTrue(send("pulse"))
+
+                if scenario == "stop":
+                    self.assertTrue(send("stop"))
+                elif scenario == "silence":
+                    self.app.now += rng.uniform(.32, 1.1)
+                    self.app.pose()
+                elif scenario == "reconnect":
+                    self.app.datalink = FakeLink()
+                    self.app.pose()
+                    self.assertFalse(self.app.datalink.moves)
+                    self.assertFalse(self.bench.slots)
+                else:
+                    for _ in range(16):
+                        self.app.now += .06
+                        self.app.pose()
+                        send("pulse")
+
+                self.assertIsNone(self.bench.lease)
+                for late in ("recall", "arm", "pulse"):
+                    self.assertFalse(send(late))
+                self.assertEqual(len(link.moves), 2 if scenario == "arrival" else 4)
+                self.assertEqual("目標値" in self.bench.note, scenario == "arrival")
+                if scenario != "arrival":
+                    self.assertEqual(link.moves[-1][2], cam.ZOOM_STOP)
 
     def test_connection_setting_and_fallbacks(self):
         self.assertEqual(controls(self.app)["info"]["接続設定"], ["カメラ Wi-Fi"])
