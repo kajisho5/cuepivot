@@ -28,16 +28,38 @@ import Foundation
     app.appearance = NSAppearance(named: .darkAqua)
     let model = Monitor()
     for _ in 0..<4 { model.advanceDemo() }
-    let view = NSHostingView(rootView: ObserverView(monitor: model))
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 630),
+    let url = URL(fileURLWithPath: path)
+    try snapshot(ObserverView(monitor: model), to: url)
+    for state in ["edit", "moving", "lost", "arrived", "stop", "timeout"] {
+        let desk = Desk(url: url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString))
+        if state == "edit" {
+            desk.edit()
+        } else {
+            if state == "lost" { desk.scenario = .disconnect }
+            if state == "timeout" { desk.scenario = .stall }
+            desk.arm()
+            desk.press(number: 2)
+            let id = try #require(desk.rig.motion?.id)
+            let end: UInt64 = state == "arrived" ? 2800 : (state == "timeout" ? 5100 : 1200)
+            for t in stride(from: UInt64(100), through: end, by: 100) { desk.tick(id: id, elapsed: t) }
+            if state == "stop" { desk.stop() }
+        }
+        try snapshot(WorkspaceView(monitor: Monitor(), desk: desk, rehearsal: .constant(true)),
+                     to: url.deletingLastPathComponent().appendingPathComponent("desk-\(state).png"))
+    }
+}
+
+@MainActor private func snapshot(_ content: some View, to url: URL) throws {
+    let view = NSHostingView(rootView: content)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 660),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.contentView = view
     view.layoutSubtreeIfNeeded()
     #expect(view.fittingSize.width <= 960)
-    #expect(view.fittingSize.height <= 630)
+    #expect(view.fittingSize.height <= 660)
     let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
     view.cacheDisplay(in: view.bounds, to: bitmap)
     let data = try #require(bitmap.representation(using: .png, properties: [:]))
-    try data.write(to: URL(fileURLWithPath: path))
+    try data.write(to: url)
 }
 #endif

@@ -16,6 +16,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mac-preview
-          path: ${{ runner.temp }}/demo.png
+          path: |
+            ${{ runner.temp }}/demo.png
+            ${{ runner.temp }}/desk-*.png
           if-no-files-found: error
       - run: scripts/build-mac.sh

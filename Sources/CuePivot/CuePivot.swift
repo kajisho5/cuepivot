@@ -6,20 +6,44 @@ import CueCore
 @main
 struct CuePivotApp: App {
     @State private var monitor = Monitor()
+    @State private var desk = Desk(url: URL.applicationSupportDirectory.appendingPathComponent("CuePivot/rehearsal.json"))
+    @State private var rehearsal = true
 
     var body: some Scene {
         Window("CuePivot", id: "observer") {
-            ObserverView(monitor: monitor)
+            WorkspaceView(monitor: monitor, desk: desk, rehearsal: $rehearsal)
                 .preferredColorScheme(.dark)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    desk.stop()
                     monitor.stop()
                 }
                 .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+                    desk.stop()
                     if monitor.active { monitor.stop("スリープで観測終了") }
                 }
-                .onDisappear { monitor.stop() }
+                .onDisappear { desk.stop(); monitor.stop() }
         }
         .windowResizability(.contentMinSize)
+    }
+}
+
+struct WorkspaceView: View {
+    let monitor: Monitor
+    let desk: Desk
+    @Binding var rehearsal: Bool
+
+    var body: some View {
+            VStack(spacing: 0) {
+                Picker("モード", selection: $rehearsal) {
+                    Text("リハーサル").tag(true)
+                    Text("ATEM 観測").tag(false)
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 300)
+                .padding(.top, 14).disabled(!desk.idle || monitor.active)
+                if rehearsal { RehearsalView(desk: desk) }
+                else { ObserverView(monitor: monitor) }
+            }
+                .background(Color(red: 0.09, green: 0.11, blue: 0.15))
     }
 }
 
