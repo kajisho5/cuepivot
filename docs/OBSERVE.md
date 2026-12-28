@@ -32,3 +32,15 @@ SDK の構成が違う場合は同梱のビルド手順に従い、リンク方�
 - 通知時と約 500 ms ごとの補助読取で、再生状態、index、表示番号、ループ、記録中フラグを 2 回取得します。通知なしの場合は通知時刻が空欄、signals が 0 です。check_ は 2 回目の値です。待機が続けば補助読取でも duplicate になります。通知の重複回数と同一視しません。
 - verdict が detected の行だけが検出数に入ります。ready は受付可能、tracking は実行中、needsIdle はアイドル待ち、duplicate は消費済み、mismatch は番号変更、unsupported は対象外、unstable は再読不一致です。読み取り中の新しい通知、切断、読取失敗、処理の滞留による溢れは観測中断とし、自動で再接続しません。
 - 操作メモと CSV を比較し、正常時は正しい番号を毎回 1 回、異常時の誤検出は 0 回が目標です。待機を経ない短い動作や通知間に完了した実行は識別できない場合があります。マクロ実行 ID を保証する仕組みはありません。不明な取りこぼしや誤検出があればカメラ連動へ進みません。機材固有情報や実運用の記録はコミットしません。
+
+## 保存した CSV を Windows または Mac で照合する
+
+ATEM 観測は専用マクロ 01・02 のみを検出します。リハーサルの編集内容からは独立しています。Python 3.10 以降の標準ライブラリだけで、完全な 1 セッション分を検査します。下記のファイル名と順番は例です。Windows では python3 の代わりに python を使えます。
+
+```sh
+python3 scripts/audit_trace.py CuePivot-demo.csv --source demo --expect 02,01
+python3 scripts/audit_trace.py CuePivot-device.csv --expect 01,02,02
+python3 scripts/audit_trace.py CuePivot-device.csv --expect none
+```
+
+予定と検出順の一致は終了コード 0、不一致は 1、入力不正や判定上の矛盾は 2 です。デモと実機の取り違えや、保存上限を超えて冒頭が省略された記録も拒否します。結果の notifications は通知の総数、max_last_notify_to_read_us は各通知群の最後の通知から読み取り開始までの最大時間です。ボタンを押してからカメラが動くまでの時間は測れません。操作メモなしでは取りこぼしを確定できません。
