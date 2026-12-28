@@ -34,6 +34,9 @@ import SwiftUI
     for _ in 0..<4 { model.advanceDemo() }
     let url = URL(fileURLWithPath: path)
     try snapshot(ObserverView(monitor: model), to: url)
+    let bench = Desk(url: url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString))
+    try snapshot(WorkspaceView(monitor: Monitor(), desk: bench, rehearsal: .constant(false)),
+                 to: url.deletingLastPathComponent().appendingPathComponent("desk-devices.png"))
     for state in ["edit", "moving", "lost", "arrived", "stop", "timeout"] {
         let desk = Desk(url: url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString))
         if state == "edit" {

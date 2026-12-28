@@ -4,6 +4,7 @@ import Observation
 
 @MainActor @Observable
 final class Monitor {
+    let pocket = Pocket()
     var address = ""
     private(set) var trace: Trace?
     private(set) var active = false
@@ -24,7 +25,7 @@ final class Monitor {
         return parts.count == 4 && parts.allSatisfy {
             guard let octet = UInt8($0) else { return false }
             return String(octet) == $0
-        } && parts.first != "0"
+        } && (1...223).contains(Int(parts[0]) ?? 0)
     }
 
     func connect() {
@@ -79,6 +80,7 @@ final class Monitor {
 
     func stop(_ reason: String = "観測終了") {
         generation += 1
+        pocket.stop()
         task?.cancel()
         task = nil
         active = false
@@ -91,6 +93,13 @@ final class Monitor {
         let reading = sample.first
         guard let verdict = trace?.record(reading, sample.second, at: sample.readUS,
                                           notified: sample.notifiedUS, signals: sample.signals) else { return }
+        if trace?.source != .demo {
+            if sample.received.duration(to: .now) > .milliseconds(300) {
+                pocket.stop()
+            } else {
+                pocket.observe(verdict, reading: reading)
+            }
+        }
         // Keep periodic reads in the CSV without flooding the visible history.
         if sample.signals == 0, previous == reading,
            (verdict == previousVerdict || verdict == .duplicate) { return }

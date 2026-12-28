@@ -1,0 +1,218 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import Observation
+import CueCore
+
+struct PocketStatus: Decodable, Sendable {
+    let session: String
+    let enabled, armed, moving: Bool
+    let slots: [String: String]
+    let position: String?
+    let note: String
+    let ok: Bool?
+}
+
+struct CameraChoice: Decodable, Sendable {
+    let label, path, body: String
+}
+
+struct CameraControls: Decodable, Sendable {
+    let groups: [String: [CameraChoice]]
+    let info: [String: [String]]
+    let source, session: String
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+struct PocketAPI: Sendable {
+    static let home = URL(string: "http://127.0.0.1:8091/")!
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.connectionProxyDictionary = [:]
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
+    let root: URL
+    init(root: URL = Self.home) { self.root = root }
+
+    func request<T: Decodable & Sendable>(_ path: String, body: Data? = nil,
+                                         session: String = "") async throws -> T {
+        var request = URLRequest(url: root.appendingPathComponent(path))
+        request.httpMethod = body == nil ? "GET" : "POST"
+        request.timeoutInterval = path == "cue" ? 0.7 : 6
+        request.setValue("1", forHTTPHeaderField: "X-CuePivot")
+        request.setValue(session, forHTTPHeaderField: "X-Cue-Session")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let (bytes, response) = try await Self.session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(T.self, from: bytes)
+    }
+
+    func send(_ action: String, session: String, lease: String, number: Int = 0) async throws -> PocketStatus {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "action": action, "session": session, "lease": lease, "number": number
+        ])
+        return try await request("cue", body: data)
+    }
+}
+
+@MainActor @Observable
+final class Pocket {
+    private(set) var status: PocketStatus?
+    private(set) var controls: CameraControls?
+    private(set) var note = "Osmo Client を起動し、接続後に「取得」を押してください。"
+    private(set) var busy = false
+    private(set) var lease: String?
+    private(set) var triggered = false
+    private(set) var ready = false
+    private let api: PocketAPI
+    @ObservationIgnored private var pulse: Task<Void, Never>?
+    @ObservationIgnored private var epoch = 0
+
+    init(api: PocketAPI = PocketAPI()) { self.api = api }
+
+    var canArm: Bool {
+        guard let status else { return false }
+        return !busy && ready && status.enabled && !status.slots.isEmpty && lease == nil && !status.armed
+    }
+
+    func refresh() async {
+        guard !busy, lease == nil else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let snapshot: PocketStatus = try await api.request("cue")
+            let settings: CameraControls = try await api.request("cue/controls")
+            guard settings.session == snapshot.session else { throw URLError(.cancelled) }
+            controls = settings
+            status = snapshot
+            note = snapshot.position ?? "4P の位置未取得。接続、動画モードと Follow 設定を確認してください。"
+        } catch {
+            status = nil
+            controls = nil
+            note = "Osmo に接続できません。scripts/osmo.sh の起動を確認してください。"
+        }
+    }
+
+    func change(_ option: CameraChoice) async {
+        struct Result: Decodable { let ok: Bool }
+        guard let session = controls?.session, !busy, lease == nil else { return }
+        busy = true
+        note = "設定を送信中"
+        do {
+            let result: Result = try await api.request("api/" + option.path,
+                                                       body: Data(option.body.utf8), session: session)
+            guard result.ok else { throw URLError(.badServerResponse) }
+            try await Task.sleep(for: .milliseconds(450))
+            busy = false
+            await refresh()
+            if session == status?.session { note = "要求を受け付けました。現在値は「状態」で再確認してください。" }
+        } catch {
+            busy = false
+            note = "設定結果は未確認です。再取得してください。"
+        }
+    }
+
+    func capture(_ number: Int) async {
+        guard let session = status?.session, !busy, lease == nil else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await api.send("capture", session: session, lease: "", number: number)
+            status = result
+            note = result.ok == true ? result.note : "登録できません。最新の角度・倍率が必要です。"
+        } catch { note = "登録結果は未確認です。" }
+    }
+
+    func arm() async {
+        guard canArm, let session = status?.session else { return }
+        let id = UUID().uuidString
+        lease = id
+        triggered = false
+        busy = true
+        do {
+            let reply = try await api.send("arm", session: session, lease: id)
+            guard lease == id else { return }
+            busy = false
+            guard reply.ok == true, ready else { stop(); return }
+            status = reply
+            note = "連動中。次の待機を 1 回だけ受け付けます。"
+            pulse = Task { [weak self, api] in
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: .milliseconds(180))
+                        let reply = try await api.send("pulse", session: session, lease: id)
+                        guard let self, self.lease == id else { return }
+                        self.status = reply
+                        self.note = reply.note
+                        if !reply.armed || reply.ok != true {
+                            self.end()
+                            return
+                        }
+                    } catch {
+                        if self?.lease == id { self?.stop() }
+                        return
+                    }
+                }
+            }
+        } catch { if lease == id { stop() } }
+    }
+
+    func observe(_ verdict: Verdict, reading: Reading) {
+        ready = verdict == .ready
+        guard let id = lease, let snapshot = status else { return }
+        if busy && !ready { stop(); return }
+        switch verdict {
+        case .detected:
+            guard !triggered, let number = reading.number,
+                  snapshot.slots[String(number)] != nil else { stop(); return }
+            triggered = true
+            Task { [weak self, api] in
+                guard self?.lease == id else { return }
+                do {
+                    let reply = try await api.send("recall", session: snapshot.session, lease: id, number: Int(number))
+                    guard self?.lease == id else { return }
+                    if reply.ok != true { self?.stop(); return }
+                    self?.status = reply
+                    self?.note = reply.note
+                } catch { if self?.lease == id { self?.stop() } }
+            }
+        case .duplicate: break
+        case .tracking, .ready: if triggered { stop() }
+        default: stop()
+        }
+    }
+
+    private func end() {
+        epoch += 1
+        lease = nil
+        busy = false
+        triggered = false
+        pulse?.cancel()
+        pulse = nil
+    }
+
+    func stop() {
+        ready = false
+        guard let session = status?.session, let id = lease else { return }
+        end()
+        let generation = epoch
+        note = "連動解除・停止未確認。実機を確認してください。"
+        Task { [weak self, api] in
+            let reply = try? await api.send("stop", session: session, lease: id)
+            if self?.epoch == generation, self?.lease == nil { self?.status = reply }
+        }
+    }
+}

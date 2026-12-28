@@ -3,6 +3,7 @@ import CueCore
 import Foundation
 
 struct Sample: Sendable {
+    let received = ContinuousClock.now
     let first: Reading
     let second: Reading
     let readUS: UInt64

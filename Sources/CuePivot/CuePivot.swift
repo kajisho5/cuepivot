@@ -36,7 +36,7 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             Picker("モード", selection: $rehearsal) {
                 Text("リハーサル").tag(true)
-                Text("ATEM 観測").tag(false)
+                Text("ATEM・Osmo").tag(false)
             }
             .labelsHidden().pickerStyle(.segmented).frame(width: 300)
             .padding(.top, 14).disabled(!desk.idle || monitor.active)
@@ -57,7 +57,7 @@ struct ObserverView: View {
             HStack {
                 Text("マクロ割当").font(.title.bold())
                 Spacer()
-                Label("観測専用", systemImage: "eye")
+                Label(monitor.pocket.lease == nil ? "連動オフ" : "実機連動中", systemImage: "eye")
                 Divider().frame(height: 15)
                 Text(demo ? "デモ記録" : (Device.usesSDK ? "ATEM SDK" : "ATEM UDP"))
                     .foregroundStyle(demo ? Color.orange : .secondary)
@@ -77,10 +77,13 @@ struct ObserverView: View {
                     Button(monitor.demoStep == Demo.steps.count ? "デモ完了" : "次の操作  \(monitor.demoStep) / \(Demo.steps.count)") { monitor.advanceDemo() }
                         .disabled(monitor.demoStep == Demo.steps.count)
                 }
-                Button("CSV を保存") { save() }.disabled(monitor.trace?.rows.isEmpty != false)
+                Button("CSV を保存") { save() }.disabled(monitor.trace?.rows.isEmpty != false || monitor.pocket.lease != nil)
             }
             .controlSize(.large)
 
+            if !demo || !monitor.active {
+                CameraBar(pocket: monitor.pocket, observing: monitor.active)
+            }
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     ForEach(["ATEM 番号", "画角名（仮）", "パン", "チルト", "ズーム", "状態"], id: \.self) {
@@ -128,7 +131,7 @@ struct ObserverView: View {
                     Text(monitor.detail).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Button("観測を終了", systemImage: "stop.fill") { monitor.stop() }
+                Button(monitor.pocket.lease == nil ? "観測を終了" : "移動・観測を停止", systemImage: "stop.fill") { monitor.stop() }
                     .buttonStyle(.borderedProminent).tint(.red).controlSize(.large).disabled(!monitor.active)
             }
         }
