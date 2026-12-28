@@ -35,6 +35,7 @@ final class Monitor {
         let id = generation
         let host = address
         task = Task {
+            guard generation == id, !Task.isCancelled else { return }
             do {
                 for try await input in Device.events(address: host) {
                     guard generation == id, !Task.isCancelled else { return }

@@ -22,7 +22,7 @@ typedef struct {
 
 bool cp_has_sdk(void);
 CPSession *cp_connect(const char *address, uint32_t *capacity);
-// 1 sample, 0 no event, -1 disconnected or unreadable
+// 1 sample, -1 disconnected or unreadable
 int cp_next(CPSession *session, CPSample *output);
 void cp_close(CPSession *session);
 

@@ -18,7 +18,7 @@ void cp_close(CPSession *) {}
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
-namespace {
+namespace cuepivot {
 // Callbacks only wake the reader. Never call back into the SDK on its thread.
 class Signals final : public IBMDSwitcherMacroControlCallback, public IBMDSwitcherCallback {
     std::atomic<ULONG> refs{1};
@@ -36,9 +36,11 @@ public:
 
     HRESULT QueryInterface(REFIID iid, void **out) override {
         auto base = CFUUIDGetUUIDBytes(IUnknownUUID);
-        if (!std::memcmp(&iid, &IID_IBMDSwitcherCallback, sizeof(iid)))
+        REFIID deviceID = IID_IBMDSwitcherCallback;
+        REFIID macroID = IID_IBMDSwitcherMacroControlCallback;
+        if (!std::memcmp(&iid, &deviceID, sizeof(iid)))
             *out = static_cast<IBMDSwitcherCallback *>(this);
-        else if (!std::memcmp(&iid, &IID_IBMDSwitcherMacroControlCallback, sizeof(iid)) ||
+        else if (!std::memcmp(&iid, &macroID, sizeof(iid)) ||
                  !std::memcmp(&iid, &base, sizeof(iid)))
             *out = static_cast<IBMDSwitcherMacroControlCallback *>(this);
         else {
@@ -91,7 +93,7 @@ bool readStatus(IBMDSwitcherMacroControl *control, CPReading &out) {
 }
 
 struct CPSession {
-    Signals *signals = new Signals;
+    cuepivot::Signals *signals = new cuepivot::Signals;
     IBMDSwitcher *device = nullptr;
     IBMDSwitcherMacroControl *control = nullptr;
     bool deviceSubscribed = false, macroSubscribed = false;
@@ -143,7 +145,7 @@ int cp_next(CPSession *session, CPSample *out) {
     lock.unlock();
 
     out->readUS = s.elapsed();
-    if (!readStatus(session->control, out->first) || !readStatus(session->control, out->second))
+    if (!cuepivot::readStatus(session->control, out->first) || !cuepivot::readStatus(session->control, out->second))
         return -1;
     session->nextPoll = Clock::now() + 500ms;
     lock.lock();
