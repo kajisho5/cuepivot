@@ -1,7 +1,7 @@
 import Foundation
 
 public struct Trace: Sendable {
-    public enum Source: String, Sendable { case demo, device }
+    public enum Source: String, Sendable { case demo, device, udp }
     public let source: Source
     public let capacity: UInt32
     public private(set) var detections = 0

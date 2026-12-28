@@ -16,12 +16,13 @@ enum Input: Sendable {
 }
 
 enum Device {
-    static let available = cp_has_sdk()
+    static let usesSDK = cp_has_sdk()
 
     enum Failure: Error { case connection, interrupted, overflow }
 
     static func events(address: String) -> AsyncThrowingStream<Input, Error> {
-        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(256)) { stream in
+        guard usesSDK else { return ATEMNetwork.events(address: address) }
+        return AsyncThrowingStream(bufferingPolicy: .bufferingOldest(256)) { stream in
             let worker = Task.detached {
                 var capacity: UInt32 = 0
                 guard let session = cp_connect(address, &capacity) else {

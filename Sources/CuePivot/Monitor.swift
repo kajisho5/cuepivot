@@ -21,7 +21,7 @@ final class Monitor {
 
     var canConnect: Bool {
         let parts = address.split(separator: ".", omittingEmptySubsequences: false)
-        return Device.available && parts.count == 4 && parts.allSatisfy {
+        return parts.count == 4 && parts.allSatisfy {
             guard let octet = UInt8($0) else { return false }
             return String(octet) == $0
         } && parts.first != "0"
@@ -41,7 +41,7 @@ final class Monitor {
                     guard generation == id, !Task.isCancelled else { return }
                     switch input {
                     case .connected(let count):
-                        trace = Trace(source: .device, capacity: count, allowed: Set(Self.indices))
+                        trace = Trace(source: Device.usesSDK ? .device : .udp, capacity: count, allowed: Set(Self.indices))
                     case .sample(let sample):
                         consume(sample)
                     }

@@ -59,11 +59,11 @@ struct ObserverView: View {
                 Spacer()
                 Label("観測専用", systemImage: "eye")
                 Divider().frame(height: 15)
-                Text(demo ? "デモ記録" : (Device.available ? "ATEM" : "SDK なし"))
+                Text(demo ? "デモ記録" : (Device.usesSDK ? "ATEM SDK" : "ATEM UDP"))
                     .foregroundStyle(demo ? Color.orange : .secondary)
             }
             HStack {
-                if Device.available {
+                if !demo || !monitor.active {
                     TextField("ATEM の IPv4 アドレス", text: $monitor.address)
                         .frame(width: 210).disabled(monitor.active)
                     Button("接続") { monitor.connect() }.disabled(!monitor.canConnect || monitor.active)

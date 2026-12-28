@@ -23,6 +23,8 @@ swift build --scratch-path "$dir" -c release --product CuePivot ${args[@]+"${arg
 app="$dir/CuePivot.app"
 mkdir -p "$app/Contents/MacOS"
 cp "$dir/release/CuePivot" "$app/Contents/MacOS/"
+mkdir -p "$app/Contents/Resources"
+cp docs/licenses/atem-connection.txt "$app/Contents/Resources/"
 cp scripts/Info.plist "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"

@@ -94,7 +94,7 @@ def audit(stream, source, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file")
-    parser.add_argument("--source", choices=("device", "demo"), default="device")
+    parser.add_argument("--source", choices=("device", "demo", "udp"), default="device")
     parser.add_argument("--expect", required=True, help="comma-separated macro numbers, or none")
     args = parser.parse_args()
     try:
